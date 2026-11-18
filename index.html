@@ -466,7 +466,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
    No personal or medical details live in this code. Everything about the person using it
    (injuries, logs, check-ins, notes) is stored only on their own device. */
 const { useState, useEffect, useRef, useCallback } = React;
-const APP_VERSION = '3.10';
+const APP_VERSION = '4.0';
 const APP_BUILD = '2026-11-09';
 const NS = 'tc3:';
 const OLD_NS = 'training-companion:';
@@ -647,6 +647,31 @@ const MODES = {
         desc: 'Climbing is the main event again: real try-hard sessions on the holds your finger takes, with crimps staged back in.',
         templates: ['L1', 'V1', 'B'],
     },
+    capacity: {
+        name: 'Capacity base',
+        desc: 'The base block: tendon resilience, work capacity and movement efficiency. A lot of climbing well under your limit, a movement focus and a steep focus each week, and nothing maximal for six weeks.',
+        templates: ['CV', 'CM', 'CT', 'CS', 'CX'],
+    },
+    strength: {
+        name: 'Basic strength',
+        desc: 'Four weeks of load. Five to eight reps, real weight, short powerful problems. This is where the capacity you built gets turned into force.',
+        templates: ['BS1', 'BS2', 'BS3', 'CV'],
+    },
+    maxstrength: {
+        name: 'Max strength',
+        desc: 'Three weeks of heavy and low-rep, with long rests. Finger work only as far up the crimp ladder as you actually are.',
+        templates: ['MS1', 'MS2', 'BS3', 'CV'],
+    },
+    power: {
+        name: 'Power and PE',
+        desc: 'Four weeks turning strength into speed and staying power: dynos and deadpoints on one side, 4 × 4s and circuits on the other.',
+        templates: ['PW1', 'PE1', 'BS3', 'CV'],
+    },
+    perform: {
+        name: 'Performance',
+        desc: 'Two or three weeks of spending it: projecting, comp rounds, and a sharpening week that asks you to do less.',
+        templates: ['PF1', 'PF2', 'PF3', 'CV'],
+    },
     full: {
         name: 'Full training',
         desc: 'The complete climbing plan: power endurance first, then grip positions, technique and outdoor.',
@@ -660,6 +685,198 @@ const MODES = {
         temporary: true,
     },
 };
+/* ---------- The whole progression ----------
+   Paradigm's order, with the rehab modes sitting underneath it. Each block spends what the
+   one before it built, which is why the order matters more than the length of any one of
+   them. Nothing here is calendar-locked: you move on when the block has done its job. */
+const PHASE_ORDER = ['capacity', 'strength', 'maxstrength', 'power', 'perform'];
+const PHASE_INFO = {
+    capacity: { weeks: 6, builds: 'Tendon resilience, work capacity, movement efficiency.', spends: 'Nothing. This is the block everything else is spent from.',
+        done: ['Six weeks are up, or close to it', 'You are getting through the sessions most weeks', 'Nothing is flaring'] },
+    strength: { weeks: 4, builds: 'Force: pulling, pressing, trunk, legs.', spends: 'The tissue capacity that lets you load hard without breaking.',
+        done: ['Four weeks are up', 'Your loads have moved, not just your reps', 'The finger is no worse than when the block started'] },
+    maxstrength: { weeks: 3, builds: 'Peak force, and finger strength as far as the ladder allows.', spends: 'The basic strength base — going heavy without one is how people get hurt.',
+        done: ['Three weeks are up', 'You are not dreading the heavy sessions', 'Still nothing flaring'] },
+    power: { weeks: 4, builds: 'Speed, contact strength, and the ability to keep it up.', spends: 'Max strength. There is nothing to make fast if there is nothing strong.',
+        done: ['Four weeks are up', 'The 4 × 4s stopped getting worse in round four', 'You feel sharp rather than flat'] },
+    perform: { weeks: 3, builds: 'Nothing. It spends everything.', spends: 'The whole year. Project, compete, go outside.',
+        done: ['You have had your go at the thing it was for', 'Or you are tired in a way rest is not fixing'] },
+};
+const REHAB_MODES = ['layoff', 'return', 'build', 'tattoo'];
+/* Some sessions are gated on something other than the block you're in. Max hangs are the
+   one that matters: the plan will not hand you them until the crimp ladder says so, and it
+   substitutes the session that trains the same thing at a load your finger can take. */
+const TEMPLATE_GATES = {
+    MS2: { needs: (settings) => (settings.gripStage || 0) >= 4, fallback: 'BS3',
+           why: 'Max fingers waits until the crimp ladder reaches stage 4. Strength bouldering trains the same thing at a load your finger can take, so you lose a number, not a block.' },
+};
+function templateGate(tid, settings) {
+    const g = TEMPLATE_GATES[tid];
+    if (!g || g.needs(settings)) return null;
+    return g;
+}
+function phaseIndex(mode) { return PHASE_ORDER.indexOf(mode); }
+function nextPhase(mode) { const i = phaseIndex(mode); return i >= 0 && i < PHASE_ORDER.length - 1 ? PHASE_ORDER[i + 1] : null; }
+function phaseWeeks(mode) { return (PHASE_INFO[mode] || {}).weeks || null; }
+/* Where you are in the block, for any phase, not just capacity. */
+function blockProgress(settings, ds) {
+    const mode = settings.mode;
+    const total = phaseWeeks(mode);
+    if (!total) return null;
+    const a = modeAge(settings, null, ds);
+    const n = a ? a.weeks + 1 : 1;
+    return { n, of: total, over: n > total, left: Math.max(0, total - n), mode, info: PHASE_INFO[mode] };
+}
+
+/* ---------- Movement quality: one thing at a time, trained fresh ----------
+   Skill work blunts under fatigue, so every climbing session in the capacity block opens
+   with the week's focus while you still have something to give it. One focus a week, six
+   weeks, then it comes round again on harder terrain. */
+const MOVEMENT_FOCUS = [
+    { id: 'feet', name: 'Silent feet',
+      cue: 'Place it. Don’t drop it.',
+      why: 'A foot that lands twice is a foot you weren’t looking at. Noise is the tell.',
+      drill: '10 minutes of easy traversing with no sound from either foot. If you hear it land, climb back down and do the move again.',
+      fail: 'Scraping, re-adjusting, or the foot skating off as you weight it.',
+      good: 'Every foot arrives once, on the part of the hold you picked, and stays.' },
+    { id: 'arms', name: 'Straight arms',
+      cue: 'Hang off the skeleton, move from the legs.',
+      why: 'Bent arms burn forearms and lock you into one position. It is the single biggest difference between climbing that looks hard and climbing that looks easy.',
+      drill: 'Easy problems with a rule: arms stay straight until your feet are set and your hips have moved. Pull only to finish the reach.',
+      fail: 'Reaching with the arm already bent, or pulling in before the foot is loaded.',
+      good: 'The pull happens last and lasts a moment.' },
+    { id: 'hips', name: 'Hips to the wall',
+      cue: 'Turn in rather than pull in.',
+      why: 'Getting close to the wall with your hips costs nothing. Doing it with your arms costs everything.',
+      drill: 'Pick steep moderate problems and take every reach in a backstep or a drop knee, even where it isn’t needed.',
+      fail: 'Square-on and sagging, with the reach made purely by pulling.',
+      good: 'Hip against the wall, the reaching side opening, weight through one foot.' },
+    { id: 'pace', name: 'One pace',
+      cue: 'No freezing, no rushing.',
+      why: 'Most falls on terrain you can do happen while you stand still deciding. Hesitation costs more than the move did.',
+      drill: 'Climb problems you know at a steady, unbroken rhythm, with the whole sequence read from the ground.',
+      fail: 'Long pauses mid-move, or a sudden snatch after a pause.',
+      good: 'The same tempo from the first move to the last, including the clipping-off shake.' },
+    { id: 'eyes', name: 'Eyes early',
+      cue: 'Look at the foot until it lands.',
+      why: 'Eyes leave the foot to find the next hand, and the foot goes on badly. It is the usual cause of a placement you then have to fix.',
+      drill: 'On easy ground, hold your gaze on each foot until it is weighted, then look up for the next hand.',
+      fail: 'Looking up while the foot is still travelling.',
+      good: 'You could say afterwards which edge of the hold each foot went on.' },
+    { id: 'down', name: 'Down-climb everything',
+      cue: 'Finish, then reverse it.',
+      why: 'Down-climbing is slow, eccentric, precise, and it doubles the mileage of a session without adding intensity. It is capacity work and movement work at once.',
+      drill: 'Reverse every problem you climb today rather than dropping off. If you can’t reverse it, it was too hard for this session.',
+      fail: 'Jumping off the top because reversing felt like a chore.',
+      good: 'Down is as controlled as up, and the forearms are the same at the end as the start.' },
+];
+/* ---------- Steep ground: the technique and the tension that holds it together ----------
+   Overhang punishes two things at once, and they are not the same thing. Technique is
+   what you do with your feet and hips; tension is whether the body stays rigid while an
+   arm goes somewhere. Both rotate weekly alongside the movement focus. */
+const STEEP_SKILLS = [
+    { id: 'reach', name: 'Feet on through the reach',
+      kind: 'tension',
+      cue: 'The hand goes. Nothing else moves.',
+      why: 'The moment one arm leaves, the tension holding your feet on drops, and they cut. On steep ground that is the single most expensive thing that happens to you, and it is trainable.',
+      drill: 'Steep moderates. Take every reach slowly and hold the reaching hand in the air for two seconds before you take the hold. If the feet go in that two seconds, reset and do it again.',
+      fail: 'Feet swing the instant the opposite hand leaves the wall.',
+      good: 'You arrive at the next hold with both feet exactly where you left them.' },
+    { id: 'heeltoe', name: 'Heel-toe cam',
+      kind: 'technique',
+      cue: 'Lock the ankle, not the heel.',
+      why: 'A heel on its own rotates off. A heel with the toe jammed against something above it is the strongest foot position in climbing: it works in both directions and holds with no grip at all.',
+      drill: 'Find the heel-toes on steep problems you already know. Set one, then take both hands off for a moment. If you stay on, it is in.',
+      fail: 'Heel placed, toe floating, so it peels the moment you move.',
+      good: 'You can let go of a hand and nothing moves.' },
+    { id: 'toehook', name: 'Toe hook, actually loaded',
+      kind: 'tension',
+      cue: 'Pull your toes to your shin.',
+      why: 'Most toe hooks are a foot resting over a hold. A real one is an active contraction up the front of the shin, and it is the difference between a hook that survives a reach and one that opens.',
+      drill: 'Hook a hold on steep ground, pull the toes hard toward your shin, then reach with the opposite hand and hold the reach. Four sets a side.',
+      fail: 'The hook opens as the opposite arm starts working. That is the one you have been losing problems to.',
+      good: 'You feel the front of the shin, not the top of the foot, and the hook holds through the reach.' },
+    { id: 'dropknee', name: 'Drop knee and backstep',
+      kind: 'technique',
+      cue: 'Turn in. Don’t pull in.',
+      why: 'On overhang, getting your chest near the wall with your arms costs forearm you do not have. Turning the hip in costs nothing and puts the reach within range.',
+      drill: 'Steep moderates with a rule: every reach happens from a backstep or a drop knee, even where the problem does not ask for it.',
+      fail: 'Square on, hips sagging away, the reach made purely by pulling.',
+      good: 'The hip is against the wall and the reaching arm is nearly straight when it arrives.' },
+    { id: 'bicycle', name: 'Opposition: bicycles and knee bars',
+      kind: 'technique',
+      cue: 'Two feet pushing against each other beats one foot pushing on nothing.',
+      why: 'Opposition turns steep ground into something you can stand on. A knee bar is a rest; a bicycle is a hand you did not have to use.',
+      drill: 'Pick one steep problem and find an opposition for every move, even bad ones. Most go unnoticed because nobody looks for them.',
+      fail: 'Walking past the obvious knee bar and campusing the move instead.',
+      good: 'You can shake out somewhere you previously could not.' },
+    { id: 'trunk', name: 'Tension from the trunk',
+      kind: 'tension',
+      cue: 'Ribs down, hips under you, one rigid piece.',
+      why: 'Tension is not arm strength. It is whether your trunk keeps your hips and feet in one relationship while the limbs move. A soft middle means every foot placement is negotiable.',
+      drill: 'Steep traversing with the ribs deliberately pulled down and the pelvis slightly tucked. Notice how much less the feet want to swing.',
+      fail: 'Lower back arched, belly sagging toward the floor, feet drifting.',
+      good: 'The body moves as one piece and the feet stay where you put them.' },
+];
+function steepSkill(settings, ds) {
+    const a = modeAge(settings, null, ds);
+    const w = a ? a.weeks : 0;
+    const i = ((w % STEEP_SKILLS.length) + STEEP_SKILLS.length) % STEEP_SKILLS.length;
+    return { ...STEEP_SKILLS[i], i, week: w + 1 };
+}
+function movementFocus(settings, ds) {
+    // Rotates weekly from the day the block started, so it is one idea at a time.
+    const a = modeAge(settings, null, ds);
+    const w = a ? a.weeks : 0;
+    const i = ((w % MOVEMENT_FOCUS.length) + MOVEMENT_FOCUS.length) % MOVEMENT_FOCUS.length;
+    return { ...MOVEMENT_FOCUS[i], i, week: w + 1 };
+}
+/* ---------- The capacity block: six weeks of ramping volume, then a deload ----------
+   Paradigm's first phase. Tendon resilience, work capacity and movement efficiency, built
+   by climbing a lot well under your limit. Nothing here is maximal, by design: you will
+   feel less sharp for a fortnight, and that is the block doing its job. */
+const CAPACITY_WEEKS = 6;
+const CAPACITY_RAMP = [
+    { week: 1, label: 'Settle in', problems: '20–25', circuits: 3, intent: 'Find the load you can repeat. Finish every session feeling like you could have done another.', rpe: '6' },
+    { week: 2, label: 'Add a little', problems: '25–30', circuits: 3, intent: 'Same intensity, slightly more of it. Nothing gets harder this block, only longer.', rpe: '6' },
+    { week: 3, label: 'Add a little more', problems: '30–35', circuits: 4, intent: 'This is where it starts to feel like work. Quality still decides when you stop.', rpe: '6–7' },
+    { week: 4, label: 'Hold it there', problems: '30–35', circuits: 4, intent: 'Repeat last week rather than adding. Consistency is the adaptation.', rpe: '6–7' },
+    { week: 5, label: 'Top of the block', problems: '35–40', circuits: 4, intent: 'The most volume you will do. Expect to feel flat; it is not a sign of anything wrong.', rpe: '6–7' },
+    { week: 6, label: 'Deload', problems: '15–20', circuits: 2, intent: 'Half the volume, same movement quality. Strength comes back this week, and the next block can start.', rpe: '5–6' },
+];
+function settingDaysInWeek(ds, settings, sessions, plans) {
+    const ws = weekStart(ds);
+    let n = 0;
+    for (let i = 0; i < 7; i++) {
+        const d = addDays(ws, i);
+        if (settingStatus(d, sessions || [], settings, plans || {}) !== 'none') n++;
+    }
+    return n;
+}
+function capacityWeek(settings, ds, sessions, plans) {
+    const a = modeAge(settings, null, ds);
+    const w = a ? a.weeks + 1 : 1;
+    let i = Math.max(0, Math.min(CAPACITY_WEEKS - 1, w - 1));
+    // Two setting shifts is 16-plus hours of climbing volume. It counts, so the plan's own
+    // volume steps back a rung rather than stacking on top of it.
+    const shifts = sessions || plans ? settingDaysInWeek(ds, settings, sessions, plans) : 0;
+    let eased = false;
+    if (shifts >= 2 && i > 0 && i < CAPACITY_WEEKS - 1) {
+        // Back to the last rung that is actually lighter: weeks 3 and 4 share a volume, so
+        // stepping one index would change the label and nothing else.
+        let j = i - 1;
+        while (j > 0 && CAPACITY_RAMP[j].problems === CAPACITY_RAMP[i].problems) j--;
+        if (CAPACITY_RAMP[j].problems !== CAPACITY_RAMP[i].problems) { i = j; eased = true; }
+    }
+    return { ...CAPACITY_RAMP[i], n: w, of: CAPACITY_WEEKS, over: w > CAPACITY_WEEKS, deload: i === CAPACITY_WEEKS - 1, shifts, eased };
+}
+const CAPACITY_RULES = [
+    'Stop while there is still something left. The last few problems of a session you pushed too far are the ones that cost you the next session.',
+    'Nothing maximal for six weeks. No limit attempts, no max hangs, no projects. If a problem takes more than two or three goes, it is not a capacity problem.',
+    'Skill first, while you are fresh. The week’s movement focus happens before the volume, never after it.',
+    'One day on, one day off. The adaptation happens on the off day.',
+    'Expect to feel less sharp around weeks two and three. That is the trade: you are buying the ability to train harder in the next block.',
+];
 /* ---------- Tattoo recovery: what's sensible on each day ---------- */
 const TATTOO_DEFAULT_DAYS = 14;
 const TATTOO_PHASES = [
@@ -717,7 +934,7 @@ const TATTOO_RULES = [
     'Hot, red, swollen or painful after day 3 is not normal healing. Get it looked at.',
 ];
 const TATTOO_PLACEMENT = 'For a climber, the least disruptive spots are the ones that don’t touch rock and don’t live under chalk: upper back, shoulder blade, outer upper arm, chest, outer thigh. Hands, fingers and inner forearms are the worst of all: chalk, abrasion and every hold you touch.';
-const OPTIONAL_SESSIONS = ['CLIMB', 'CORE', 'FREE', 'REC']; // always choosable, never auto-rotated
+const OPTIONAL_SESSIONS = ['CLIMB', 'CORE', 'FREE', 'REC', 'MIN']; // always choosable, never auto-rotated
 /* ---------- Movement patterns ----------
    Every exercise is tagged with what it actually trains, so anything you log — a session
    from the plan or something you made up at the gym — can tell the app what's already covered. */
@@ -776,6 +993,16 @@ const STRAP_RULE = 'Use lifting straps or wrist hooks for every pull and any wei
    Rehab exercises (rehab: true) follow a physio's prescription exactly: dose/short replace the scheme text,
    rest = seconds between sets (starts a timer), unit = default weight unit, startLb/maxLb = prescribed load.
    They never suggest going up and never count as personal bests; the physio decides progressions. */
+const MINIMUM_SESSION = {
+    id: 'MIN', noStraps: true, main: 'skill', name: 'The minimum', focus: 'Twenty minutes, and it counts', color: 'var(--sage)', mins: 20,
+    express: ['min-warm', 'min-climb'], expressMins: 15,
+    note: 'This exists so that a bad week keeps its thread. Doing this beats doing nothing by more than doing the full session would have beaten doing this.',
+    ex: [
+        { id: 'min-warm', n: 'Warm up', type: 'time', target: 8, how: 'Easy cardio, shoulders, fingers. Nothing hard.' },
+        { id: 'min-climb', pat: 'grip', n: 'Climb easy', type: 'time', target: 12, how: 'Problems well within you, moving well. If you get into it and want more, carry on — but you are allowed to stop here and it still counts.' },
+        { id: 'min-done', pat: 'skill', n: 'Log it and go', type: 'check', how: 'Log it as a session. It is one.' },
+    ],
+};
 const TEMPLATES = {
     A: {
         id: 'A', needsGym: true, pairs: [['a-goblet', 'a-pushup'], ['a-bss', 'a-ohp'], ['a-dips', 'a-wheel'], ['a-cph', 'a-toecurl']], main: 'legs', name: 'Session A', focus: 'Legs, pushing and core', color: 'var(--teal)', mins: 60,
@@ -949,6 +1176,189 @@ const TEMPLATES = {
             { id: 'h-hollow', rest: 60, pat: 'core', n: 'Hollow hold', type: 'hold', sets: 3, lo: 20, hi: 30, how: 'Arms overhead and clear of the floor, legs low, lower back pressed into the floor.' },
         ],
     },
+    CV: {
+        id: 'CV', noStraps: true, main: 'grip', name: 'Volume bouldering', focus: 'Mileage well under your limit', color: 'var(--blue)', mins: 60,
+        express: ['cv-warm', 'cv-focus', 'cv-volume'], expressMins: 35,
+        note: 'The backbone of the block. Easy enough that you can think about how you are moving, repeated often enough that your tendons notice.',
+        ex: [
+            { id: 'cv-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, 10 tendon glides, then 10 minutes of climbing from jugs upward.' },
+            { id: 'cv-focus', pat: 'skill', n: 'This week’s movement focus', type: 'time', target: 10, how: 'The focus card on Today has this week’s one, with the drill and what counts as doing it well. Ten minutes on easy ground, before the volume, while you are fresh enough for it to stick.' },
+            { id: 'cv-volume', pat: ['grip', 'pull'], n: 'Volume', type: 'time', target: 35,
+              how: 'Problems three to four grades below your limit, open hand throughout, RPE 6. The Today card gives this week’s number. Flash or two goes maximum: anything that takes more is the wrong problem for this session.\nCarry the week’s focus into every one of them. That is the whole point of doing it this way round.',
+              tip: 'Stop while you could still do a few more. The block is six weeks long and nothing is won today.' },
+            { id: 'cv-down', pat: 'skill', n: 'Down-climb flush', type: 'check', how: 'Ten minutes of easy traversing and down-climbing. Controlled and quiet, not a race to the end.' },
+        ],
+    },
+    CM: {
+        id: 'CM', noStraps: true, main: 'skill', name: 'Movement', focus: 'Skill while you are fresh', color: 'var(--plum)', mins: 50,
+        express: ['cm-warm', 'cm-focus', 'cm-apply'], expressMins: 30,
+        note: 'No hard climbing today, on purpose. Fatigue blunts the thing this session is trying to change.',
+        ex: [
+            { id: 'cm-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, then easy jugs until you are moving freely.' },
+            { id: 'cm-focus', pat: 'skill', n: 'The week’s focus, properly', type: 'time', target: 20, how: 'The drill from the focus card on Today, for twenty minutes, on terrain easy enough that the only thing you can fail at is the drill itself.' },
+            { id: 'cm-drills', pat: 'skill', n: 'Movement drills', type: 'check', how: 'Routine A or B from More, under Movement drills, with the animations. Four-limbed coordination on the floor, where nothing is loading your fingers.' },
+            { id: 'cm-apply', pat: ['skill', 'grip'], n: 'Apply it', type: 'time', target: 15, how: 'Easy problems, the focus held throughout. If the focus slips, the problem was too hard for today.' },
+            { id: 'cm-review', pat: 'skill', n: 'Write one line', type: 'check', how: 'In the session notes: what was better, and what you still could not hold on to. The notes are what makes the next round of this focus worth anything.' },
+        ],
+    },
+    CT: {
+        id: 'CT', pairs: [['ct-row', 'ct-pushup'], ['ct-stepup', 'ct-deadbug']], main: 'pull', name: 'Tissue capacity', focus: 'Tendons, trunk and legs at high reps', color: 'var(--teal)', mins: 50,
+        express: ['ct-blocs', 'ct-row', 'ct-pushup', 'ct-deadbug'], expressMins: 28,
+        note: 'Capacity, not strength: higher reps, moderate loads, short rests. You should finish warm, not wrecked.',
+        ex: [
+            { id: 'ct-blocs', rest: 180, pat: 'grip', n: 'Bloc lifts', type: 'hold', sets: 5, lo: 10, hi: 10,
+              how: 'Your physio’s protocol on the portable edge, open hand, the prescribed load, 10 seconds on and 3 seconds off. Pain-free is the whole criterion.',
+              tip: 'Load guide: as close as you can to 50% of that finger’s previous figure, building toward 80% of the same finger on your good hand. If your physio gave you a load, use theirs. A force gauge earns its place here: not for testing yourself, but for holding the prescribed load exactly instead of guessing at how heavy a bag is.' },
+            { id: 'ct-row', rest: 45, pat: 'pull', n: 'Row', type: 'reps', sets: 3, lo: 12, hi: 15, how: 'Strap or dumbbell, a load you could do five more with. Capacity work lives at the easy end.' },
+            { id: 'ct-pushup', rest: 45, pat: 'push', n: 'Push-up', type: 'reps', sets: 3, lo: 12, hi: 20, how: 'Elbows in, ribs down. Add a slow lower rather than weight.' },
+            { id: 'ct-stepup', rest: 45, pat: 'legs', n: 'Step-up', type: 'reps', sets: 3, lo: 12, hi: 15, side: true, how: 'Knee-height box, no bounce out of the bottom, step down under control.' },
+            { id: 'ct-deadbug', rest: 45, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'On your back, opposite arm and leg long, rotating toward the working side. Low back stays flat.' },
+            { id: 'ct-shoulder', pat: 'shoulder', n: 'Shoulder rehab', type: 'check', how: 'Your physio’s set, at the loads you are on. It is in Rehab on Today if you would rather tick it off there.' },
+        ],
+    },
+    CS: {
+        id: 'CS', noStraps: true, main: 'core', name: 'Steep volume', focus: 'Body tension on overhanging ground', color: 'var(--ochre)', mins: 55,
+        express: ['cs-warm', 'cs-repeats', 'cs-toehook'], expressMins: 32,
+        note: 'Your weakest link, trained the way capacity trains anything: a lot of it, none of it maximal.',
+        ex: [
+            { id: 'cs-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, then easy climbing building onto gentle overhang.' },
+            { id: 'cs-focus', pat: 'skill', n: 'This week’s steep skill', type: 'time', target: 10, how: 'The steep card on Today has this week’s one, with the drill and what counts as doing it well. Ten minutes before the volume, while you can still hold the shape.' },
+            { id: 'cs-repeats', pat: ['grip', 'core'], n: 'Steep repeats', type: 'time', target: 28,
+              how: 'Pick four or five moderate problems on steep ground and climb each one three times, resting two minutes between repeats. Same sequence, better each time.\nFeet stay on. If you cut loose, the repeat does not count and you do it again: this session is about the tension that stops you cutting loose.' },
+            { id: 'cs-cutloose', pat: 'core', n: 'Count the cuts', type: 'check', how: 'Keep a rough count of how many times your feet cut today, and put it in the session notes. It is the one number that tells you whether this block is working, and it should fall week on week.' },
+            { id: 'cs-toehook', rest: 60, pat: 'core', n: 'Toe hook hold', type: 'hold', sets: 4, lo: 15, hi: 20, side: true,
+              how: 'Hook a hold on steep ground, pull your toes toward your shin, then hold it while reaching with the opposite hand. The reach is the point: your hook opens when the other arm works, and this is where that gets fixed.' },
+            { id: 'cs-dorsi', rest: 60, pat: 'legs', n: 'Banded dorsiflexion', type: 'reps', sets: 3, lo: 15, hi: 20, side: true, how: 'Band around the forefoot, pull your foot up toward your shin against it. This is the muscle that actually does the hooking.' },
+            { id: 'cs-sideplank', rest: 45, pat: 'core', n: 'Side plank reach-through', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'From a side plank, thread the top arm under your body and back out. Hips stay up.' },
+        ],
+    },
+    CX: {
+        id: 'CX', noStraps: true, main: 'skill', name: 'Steep technique', focus: 'Feet, hips and opposition on overhang', color: 'var(--sky)', mins: 50,
+        express: ['cx-warm', 'cx-skill', 'cx-apply'], expressMins: 30,
+        note: 'Easy enough that technique is the only thing being tested. If you are pulling hard, you have picked problems that are too difficult for what this session is doing.',
+        ex: [
+            { id: 'cx-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, then easy climbing building gradually onto overhang.' },
+            { id: 'cx-skill', pat: 'skill', n: 'This week’s steep skill', type: 'time', target: 20, how: 'The drill from the steep card on Today, for twenty minutes, on steep ground that is easy for you. The skill is the difficulty; the climbing should not be.' },
+            { id: 'cx-hunt', pat: 'skill', n: 'Hunt for feet', type: 'time', target: 12,
+              how: 'Take one steep problem you can already do and climb it three ways, using different feet each time. Heel where you used toe, backstep where you went square, find the knee bar you have been walking past.',
+              tip: 'The point is not that the new way is better. It is that you stop seeing one sequence and start seeing options.' },
+            { id: 'cx-apply', pat: ['grip', 'core'], n: 'Apply it', type: 'time', target: 15, how: 'Steep moderates, climbed normally, with the week’s skill used wherever it fits. If it stops happening, you have climbed past the point where this session is useful.' },
+            { id: 'cx-review', pat: 'skill', n: 'Write one line', type: 'check', how: 'In the session notes: where it worked, and the move where you reverted to pulling. Next week’s version of this session starts there.' },
+        ],
+    },
+    BS1: {
+        id: 'BS1', pairs: [['bs-pull', 'bs-press']], main: 'pull', name: 'Pulling and pressing', focus: 'Load, not reps', color: 'var(--teal)', mins: 50,
+        express: ['bs-pull', 'bs-press', 'bs-row'], expressMins: 30,
+        note: 'Five to eight reps with real load. Capacity was about how much you could repeat; this is about how much you can move.',
+        ex: [
+            { id: 'bs-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, two light sets of the first movement.' },
+            { id: 'bs-pull', rest: 150, pat: 'pull', n: 'Weighted pull-up', type: 'weight', sets: 4, lo: 5, hi: 8, how: 'Add weight until 8 is genuinely hard. Full hang, chin over, no kipping. Straps if the fingers would rather not.', tip: 'Add weight before you add reps. If you can do 10, the load is wrong.' },
+            { id: 'bs-press', rest: 150, pat: 'push', n: 'Overhead press', type: 'weight', sets: 4, lo: 6, hi: 8, how: 'Only in the range your shoulder is happy in — a landmine or an incline press counts if full overhead does not. Your physio’s limits beat this line.' },
+            { id: 'bs-row', rest: 120, pat: 'pull', n: 'Heavy row', type: 'weight', sets: 3, lo: 6, hi: 8, how: 'Barbell, dumbbell or ring, loaded so the last rep is slow but clean.' },
+            { id: 'bs-dip', rest: 120, pat: 'push', n: 'Dip or deep push-up', type: 'reps', sets: 3, lo: 6, hi: 10, how: 'Shoulders stay packed. Stop above the depth that pinches.' },
+            { id: 'bs-fingers', rest: 180, pat: 'grip', n: 'Finger strength', type: 'hold', sets: 5, lo: 7, hi: 10, how: 'Whatever your crimp ladder currently allows, at a load you could hold for three more seconds. If the ladder says stage 0, this stays as your physio’s bloc lifts.' },
+        ],
+    },
+    BS2: {
+        id: 'BS2', pairs: [['bs2-lever', 'bs2-hinge'], ['bs2-rot', 'bs2-step']], main: 'core', name: 'Trunk and legs', focus: 'The parts that keep your feet on', color: 'var(--sage)', mins: 45,
+        express: ['bs2-lever', 'bs2-rot', 'bs2-hinge'], expressMins: 26,
+        note: 'The off-wall half of body tension. It is measurable here in a way it never is on the wall.',
+        ex: [
+            { id: 'bs2-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, hip openers, 10 dead bugs, 10 glute bridges.' },
+            { id: 'bs2-lever', rest: 90, pat: 'core', n: 'Front lever progression', type: 'hold', sets: 5, lo: 8, hi: 12, how: 'Tuck, advanced tuck, one leg out, full. Pick the hardest position you can hold with a flat back, and move on only when 5 × 12 seconds is comfortable.', tip: 'A rounded back means the position is too hard. Drop back a step; it is not a lesser exercise.' },
+            { id: 'bs2-hinge', rest: 120, pat: 'hinge', n: 'Romanian deadlift', type: 'weight', sets: 3, lo: 6, hi: 8, how: 'Hinge at the hip, soft knees, back flat, bar close. Stop where your hamstrings stop you, not where the floor is.' },
+            { id: 'bs2-rot', rest: 90, pat: 'core', n: 'Pallof press', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Band or cable at chest height, press out and resist the rotation. Slow. This is the rotational core that has been on your list for months.' },
+            { id: 'bs2-step', rest: 90, pat: 'legs', n: 'Weighted step-up', type: 'weight', sets: 3, lo: 8, hi: 10, side: true, how: 'Knee-height box, no push off the back foot, controlled down.' },
+            { id: 'bs2-ext', rest: 90, pat: 'hinge', n: 'Back extension', type: 'reps', sets: 3, lo: 12, hi: 15, how: 'The posterior chain work you asked for and the plan keeps losing. Slow up, slower down, no hyperextension at the top.' },
+        ],
+    },
+    BS3: {
+        id: 'BS3', noStraps: true, main: 'grip', name: 'Strength bouldering', focus: 'Hard moves on holds you can hold', color: 'var(--rust)', mins: 60,
+        express: ['bs3-warm', 'bs3-blocs'], expressMins: 35,
+        note: 'Short, powerful, well rested. Four to eight moves, nothing desperate on the fingers.',
+        ex: [
+            { id: 'bs3-warm', n: 'Warm-up', type: 'check', how: 'Twenty minutes building from jugs. Do not start the hard stuff until a moderate problem feels easy.' },
+            { id: 'bs3-focus', pat: 'skill', n: 'Movement focus', type: 'time', target: 8, how: 'Still first, still fresh. Strength blocks are where movement quality quietly rots.' },
+            { id: 'bs3-blocs', pat: ['grip', 'pull'], n: 'Short, hard problems', type: 'time', target: 35, how: 'Problems of four to eight moves, two to three grades below your limit but genuinely powerful. Three minutes rest between attempts — the rest is the session.\nHold types your fingers are cleared for. A powerful move on a jug trains more than a tentative one on a crimp.' },
+            { id: 'bs3-core', rest: 60, pat: 'core', n: 'Tension finisher', type: 'hold', sets: 3, lo: 15, hi: 20, side: true, how: 'Toe hook hold with an opposite-arm reach, or a hard front lever position. Five minutes, no more.' },
+        ],
+    },
+    MS1: {
+        id: 'MS1', main: 'pull', name: 'Max pulling', focus: 'Heavy, low reps, long rests', color: 'var(--teal)', mins: 50,
+        express: ['ms-pull', 'ms-row'], expressMins: 30,
+        note: 'Three to five reps, three minutes between sets. If you are out of breath, you are resting too little, not working harder.',
+        ex: [
+            { id: 'ms-warm', n: 'Warm-up', type: 'check', how: 'Longer than you think. 10 min easy cardio, band work, then three progressively heavier sets before the first working set.' },
+            { id: 'ms-pull', rest: 180, pat: 'pull', n: 'Weighted pull-up', type: 'weight', sets: 5, lo: 3, hi: 5, how: 'Heavy. The last rep of the last set should be the hardest thing you do all week.' },
+            { id: 'ms-row', rest: 180, pat: 'pull', n: 'Heavy row', type: 'weight', sets: 4, lo: 4, hi: 6, how: 'Strict, no body english. Add load rather than reps.' },
+            { id: 'ms-press', rest: 150, pat: 'push', n: 'Press', type: 'weight', sets: 3, lo: 4, hi: 6, how: 'In your shoulder’s happy range, loaded. Physio limits win over this line.' },
+            { id: 'ms-hinge', rest: 150, pat: 'hinge', n: 'Deadlift or RDL', type: 'weight', sets: 3, lo: 4, hi: 6, how: 'Heavy enough to be interesting, light enough that your back is the same tomorrow.' },
+        ],
+    },
+    MS2: {
+        id: 'MS2', noStraps: true, main: 'grip', name: 'Max fingers and limit', focus: 'The sharp end of the plan', color: 'var(--rust)', mins: 65,
+        gate: 'fingers', express: ['ms2-warm', 'ms2-limit'], expressMins: 40,
+        note: 'This session only exists once the crimp ladder is at stage 4 and the finger has been quiet for a month. Until then the plan gives you strength bouldering instead, and you lose nothing.',
+        ex: [
+            { id: 'ms2-warm', n: 'Warm-up', type: 'check', how: 'Twenty-five minutes. Fingers last. Three progressively harder hangs before the first working one.' },
+            { id: 'ms2-hangs', rest: 180, pat: 'grip', n: 'Max hangs', type: 'hold', sets: 5, lo: 7, hi: 10, how: 'Edge and position your ladder has cleared, loaded so the last second is hard. Three minutes between.\nAny sharpness in the finger ends the session, not the set.', tip: 'A force gauge belongs here: holding the prescribed load exactly beats guessing at a hanging bag.' },
+            { id: 'ms2-limit', pat: ['grip', 'pull'], n: 'Limit bouldering', type: 'time', target: 35, how: 'One or two problems at your absolute limit. Five minutes between attempts. Six or seven real tries is a full session.' },
+        ],
+    },
+    PW1: {
+        id: 'PW1', noStraps: true, main: 'pull', name: 'Power', focus: 'Fast, not heavy', color: 'var(--gold)', mins: 55,
+        express: ['pw-warm', 'pw-dyno'], expressMins: 32,
+        note: 'Everything here is done fast and fresh. The moment it slows down, the session is over, whatever the clock says.',
+        ex: [
+            { id: 'pw-warm', n: 'Warm-up', type: 'check', how: 'Thorough, then a few easy deadpoints to wake the system up before anything maximal.' },
+            { id: 'pw-dyno', rest: 180, pat: ['pull', 'skill'], n: 'Dynos and deadpoints', type: 'reps', sets: 8, lo: 1, hi: 2, how: 'Big moves on big holds. Full commitment every go. Three minutes between — power is trained by being fresh, not by being tired.' },
+            { id: 'pw-explosive', rest: 150, pat: 'pull', n: 'Explosive pull', type: 'reps', sets: 5, lo: 3, hi: 5, how: 'Light load or bodyweight, moved as fast as you can. Speed is the quality being trained; stop when it drops.' },
+            { id: 'pw-jump', rest: 120, pat: 'legs', n: 'Box jump', type: 'reps', sets: 4, lo: 3, hi: 5, how: 'Step down between reps, never jump down. Height is the point, volume is not.' },
+            { id: 'pw-coord', pat: 'skill', n: 'Coordination problems', type: 'time', target: 15, how: 'Comp-style coordination and run-and-jump moves. Badly suited to your strengths, which is exactly why it is here.' },
+        ],
+    },
+    PE1: {
+        id: 'PE1', noStraps: true, main: 'grip', name: 'Power endurance', focus: 'Hard for long enough to hurt', color: 'var(--ochre)', mins: 60,
+        express: ['pe-warm', 'pe-4x4'], expressMins: 35,
+        note: 'The block you have been building toward since week one of capacity. It only works on a base; done early it is just fatigue.',
+        ex: [
+            { id: 'pe-warm', n: 'Warm-up', type: 'check', how: 'Full warm-up plus one easy circuit before the first hard one.' },
+            { id: 'pe-4x4', pat: ['grip', 'pull'], n: '4 × 4', type: 'time', target: 35, how: 'Four problems you can do first go, climbed back to back with no rest, then four minutes off. Four rounds.\nPick problems two to three grades under your limit: the fourth round decides the difficulty, not the first.' },
+            { id: 'pe-circuit', pat: 'grip', n: 'Long circuit', type: 'time', target: 12, how: 'One 25–40 move circuit, twice, with a five minute rest. Aim to finish both, not to fail heroically on the first.' },
+            { id: 'pe-shake', pat: 'skill', n: 'Shake and recover', type: 'check', how: 'On the easy laps, practise finding the rest and actually using it. Recovery on the wall is a skill and nobody trains it.' },
+        ],
+    },
+    PF1: {
+        id: 'PF1', noStraps: true, main: 'grip', name: 'Projecting', focus: 'The thing it was all for', color: 'var(--rust)', mins: 90,
+        express: ['pf-warm', 'pf-project'], expressMins: 50,
+        note: 'Outdoors if you can. Low volume, high quality, as much rest as the attempt deserves.',
+        ex: [
+            { id: 'pf-warm', n: 'Warm-up', type: 'check', how: 'Properly, especially outside and especially when it is cold. Half of outdoor sessions are lost to a warm-up that was really the first burn.' },
+            { id: 'pf-project', pat: ['grip', 'pull'], n: 'Project', type: 'time', target: 60, how: 'One problem. Five to ten minutes between burns. Stop while the moves still feel the same as they did on the first go.' },
+            { id: 'pf-note', pat: 'skill', n: 'Write the beta down', type: 'check', how: 'What changed, what you would do differently, what conditions were. Next session starts from the note rather than from scratch.' },
+        ],
+    },
+    PF2: {
+        id: 'PF2', noStraps: true, main: 'skill', name: 'Comp simulation', focus: 'Four minutes on, four minutes off', color: 'var(--gold)', mins: 70,
+        express: ['pf2-warm', 'pf2-round'], expressMins: 40,
+        note: 'Whether or not you are competing, this is the best onsight training there is: unfamiliar problems, a clock, and no second chances.',
+        ex: [
+            { id: 'pf2-warm', n: 'Warm-up', type: 'check', how: 'As you would before a round. Finish warm and waiting, not rushed.' },
+            { id: 'pf2-round', pat: ['grip', 'skill'], n: 'Rounds', type: 'time', target: 45, how: 'Five problems you have never tried. Four minutes on, four minutes off, no watching anyone else first. Read it from the ground, commit, move on when the buzzer goes.' },
+            { id: 'pf2-review', pat: 'skill', n: 'What cost you a problem', type: 'check', how: 'One line per problem: beta, commitment, or power. The pattern across a few of these sessions is the most useful thing in the app.' },
+        ],
+    },
+    PF3: {
+        id: 'PF3', noStraps: true, main: 'skill', name: 'Sharpen', focus: 'Less, better, rested', color: 'var(--sky)', mins: 40,
+        express: ['pf3-warm', 'pf3-touch'], expressMins: 25,
+        note: 'The week before something that matters. You cannot get fitter now; you can absolutely get more tired.',
+        ex: [
+            { id: 'pf3-warm', n: 'Warm-up', type: 'check', how: 'Full and unhurried.' },
+            { id: 'pf3-touch', pat: ['grip', 'skill'], n: 'A few good moves', type: 'time', target: 25, how: 'Six to eight problems well within you, climbed beautifully. One or two harder moves to remind the system what hard feels like. Then stop.' },
+            { id: 'pf3-stop', pat: 'skill', n: 'Leave early', type: 'check', how: 'Walk out wanting more. That is the entire point of this session and the hardest part of it.' },
+        ],
+    },
+    MIN: MINIMUM_SESSION,
     L1: {
         id: 'L1', noStraps: true, main: 'grip', name: 'Limit bouldering', focus: 'Hard attempts on the holds your finger takes', color: 'var(--rust)', mins: 75,
         express: ['l1-warm', 'l1-limit'], expressMins: 45,
@@ -1076,6 +1486,133 @@ const BENCHMARKS = [
     { id: 'bike10', name: '10-minute bike distance', unit: 'km', how: 'Same bike and setting every time. Steady, all-out effort for 10 minutes.' },
     { id: 'tindeq', name: 'Tindeq open-hand pull, injured hand', unit: 'kg', locked: true, how: 'Only once your physio OKs loading the finger. 20 mm edge, open hand, 5 seconds, pain-free. Log the peak.' },
 ];
+/* ---------- "Where am I?" — the diagnostic ----------
+   Two parts, about an hour on the wall and half an hour off it, finger-safe by design:
+   nothing here asks for a maximal pull on a healing pulley, and the crimp-dependent items
+   stay locked until the ladder says otherwise. What it is actually for is ranking, not
+   grading. Most of climbing has no honest population norms, so this compares you to two
+   things that can be trusted: you last time, and your own read of what felt like the wall
+   you hit. Those two together point at what to train next better than an invented table. */
+const TEST_PARTS = [
+    { id: 'wall', name: 'On the wall', mins: 70, intro: 'Fully warmed up, fresh, not after a session. Work down the list in order: the flash attempts need you rested, the circuits do not.' },
+    { id: 'floor', name: 'Off the wall', mins: 30, intro: 'Same day if you have it in you, or the day after. Nothing here should be a grind.' },
+];
+const TEST_ITEMS = [
+    { id: 'flash', part: 'wall', name: 'Flash level', unit: 'V', better: 'high', kind: 'num',
+      what: 'The hardest problem you flash today, first go, no beta.',
+      how: 'Warm up properly, then work up in grade, one attempt each, stopping when you fail one. Log the hardest you flashed. Open hand and friendly holds only while the finger is at stage 0 — a flash level measured on problems you should not be grabbing is not a number you want.' },
+    { id: 'limit', part: 'wall', name: 'Current limit', unit: 'V', better: 'high', kind: 'num',
+      what: 'The hardest thing you have actually done in the last three months.',
+      how: 'Not today’s test, and not a number from last season. Indoors or out, worked over several sessions is fine. You are not climbing this today, just recording it honestly.' },
+    { id: 'cuts', part: 'wall', name: 'Feet cuts', unit: 'cuts', better: 'low', kind: 'num',
+      what: 'How many times your feet cut loose across a fixed steep circuit.',
+      how: 'Pick five moderate problems on steep ground, the same five every time you run this test. Climb each once. Count every time both feet leave the wall without you choosing it. Write the five problems in the notes so the retest means something.' },
+    { id: 'toehook', part: 'wall', name: 'Toe hook under a reach', unit: 's', better: 'high', kind: 'num',
+      what: 'How long the hook holds while the opposite arm works. Log the worse side.',
+      how: 'Hook a hold on steep ground, toes pulled to the shin, then reach and hold the reach with the opposite hand. Time until the hook opens or you come off. Both sides, log the worse one.' },
+    { id: 'laps', part: 'wall', name: 'Circuit laps', unit: 'laps', better: 'high', kind: 'num',
+      what: 'Laps of a moderate circuit before the movement visibly falls apart.',
+      how: 'A circuit of 15–20 moves you can do comfortably. Lap it with a minute between laps. Stop at the lap where your feet get noisy and your technique goes, not at failure. That number is the one worth having.' },
+    { id: 'movement', part: 'wall', name: 'Movement quality', unit: '/30', better: 'high', kind: 'num', max: 30,
+      what: 'Your own score on the six movement focuses, out of 30.',
+      how: 'Climb three problems well within you, then score yourself 1–5 on each of the six: silent feet, straight arms, hips to the wall, one pace, eyes early, control on the down-climb. Add them up. Be harsh; a kind score here costs you the information.' },
+    { id: 'pop', part: 'wall', name: 'Pop', unit: 'cm', better: 'high', kind: 'num',
+      what: 'How much further you reach moving than standing still.',
+      how: 'On a vertical wall with big holds: mark the highest hold you can touch statically, then the highest you can touch off a deadpoint from the same feet. Log the difference in centimetres. No finger load, so this one is safe at any stage.' },
+    { id: 'styles', part: 'wall', name: 'What felt hard', unit: '', better: 'low', kind: 'styles',
+      what: 'The hold types and terrain that beat you today.',
+      how: 'Try one problem on each style at a grade you would normally expect to do. Tick the ones that felt notably harder than the grade suggests.' },
+    { id: 'pullups', part: 'floor', name: 'Pull-ups', unit: 'reps', better: 'high', kind: 'num',
+      what: 'Max strict reps, bodyweight.',
+      how: 'Straps or a bar, full hang to chin over. One set, stopping when form goes rather than at true failure while the shoulder is in rehab.' },
+    { id: 'lever', part: 'floor', name: 'Front lever hold', unit: 's', better: 'high', kind: 'num',
+      what: 'The hardest position you can hold, and for how long.',
+      how: 'Tuck, then advanced tuck, then one leg out. Find the hardest you can hold with a flat back for five seconds, then time your best hold there. Note which position in the notes — the seconds mean nothing without it.' },
+    { id: 'rotcore', part: 'floor', name: 'Rotational core', unit: 'reps', better: 'high', kind: 'num',
+      what: 'Side plank reach-throughs, worse side.',
+      how: 'From a side plank, thread the top arm under the body and back out, hips staying up. Count clean reps per side until the hips drop. Log the worse side.' },
+    { id: 'highstep', part: 'floor', name: 'Active high step', unit: 'cm', better: 'high', kind: 'num',
+      what: 'How high you can place a foot without your hands.',
+      how: 'Facing a wall, lift one foot as high as you can with no hands and square hips. Floor to sole. Best of three a side, log the lower side.' },
+    { id: 'hip90', part: 'floor', name: '90/90 hip rotation', unit: '/5', better: 'high', kind: 'num', max: 5,
+      what: 'How close the back knee gets to the floor, scored 1–5.',
+      how: 'Sitting in 90/90, rotate to the other side without using your hands. 5 is both knees down easily, 1 is barely moving. This is the range a drop knee comes out of, so it is worth knowing.' },
+    { id: 'shoulder', part: 'floor', name: 'Overhead, pain-free', unit: '/5', better: 'high', kind: 'num', max: 5,
+      what: 'How the shoulder feels overhead today, scored 1–5.',
+      how: '5 is full range with nothing to report. 1 is painful well before full range. Your physio’s loads go in the notes.' },
+];
+const TEST_STYLES = [
+    { id: 'slopers', name: 'Slopers' },
+    { id: 'pinches', name: 'Pinches' },
+    { id: 'compression', name: 'Compression' },
+    { id: 'slab', name: 'Slab and technical' },
+    { id: 'steep', name: 'Steep power' },
+    { id: 'dynos', name: 'Dynos and coordination' },
+    { id: 'pockets', name: 'Pockets', needsFingers: true },
+    { id: 'crimps', name: 'Small edges', needsFingers: true },
+];
+function testStylesFor(settings) {
+    const ready = (settings.gripStage || 0) >= 3;
+    return TEST_STYLES.filter((s) => !s.needsFingers || ready);
+}
+/* What each result points at, and which block actually fixes it. */
+const TEST_FIXES = {
+    cuts: { label: 'Body tension on steep ground', phase: 'capacity', sessions: ['CS', 'CX'], note: 'The steep strand in the capacity block is aimed squarely at this. Watch the cut count fall week on week before you believe anything else has changed.' },
+    toehook: { label: 'Toe hooks that survive a reach', phase: 'capacity', sessions: ['CS'], note: 'Toe hook holds with an opposite-arm reach, plus banded dorsiflexion. It is a contraction up the shin, not a foot resting on a hold.' },
+    laps: { label: 'Power endurance', phase: 'power', sessions: ['PE1'], note: 'Capacity builds the base for this; the power and PE block is where it gets trained directly. Doing it earlier mostly buys fatigue.' },
+    movement: { label: 'Movement quality', phase: 'capacity', sessions: ['CM', 'CV'], note: 'One focus a week, done fresh at the start of every climbing session. This is the cheapest number on the list to improve.' },
+    pop: { label: 'Explosiveness', phase: 'power', sessions: ['PW1'], note: 'Deliberate power work belongs after a strength block. Until then, deadpoints on big holds in your volume sessions keep it ticking over.' },
+    pullups: { label: 'Basic pulling strength', phase: 'strength', sessions: ['BS1'], note: 'The basic strength block. Reps in the 5–8 range with real load, not endless bodyweight sets.' },
+    lever: { label: 'Front-line trunk tension', phase: 'strength', sessions: ['BS2'], note: 'Lever progressions. It is the same quality as keeping your feet on, trained off the wall where you can measure it.' },
+    rotcore: { label: 'Rotational core', phase: 'strength', sessions: ['BS2'], note: 'You have had this on the list for months. It shows up as feet skating on steep ground when you reach across your body.' },
+    highstep: { label: 'Active hip range', phase: 'capacity', sessions: ['CX'], note: 'High steps and drop knees both come out of this. Mobility responds fast and costs almost nothing.' },
+    hip90: { label: 'Hip rotation', phase: 'capacity', sessions: ['CX'], note: 'A drop knee you cannot get into is a technique problem with a mobility cause. Worth five minutes in every warm-up.' },
+    shoulder: { label: 'Shoulder', phase: null, sessions: [], note: 'This one is your physio’s call, not the plan’s. If it is falling rather than rising, tell them before the next block.' },
+    flash: { label: 'Flash level', output: true, phase: 'perform', sessions: [], note: 'Flash level rises when movement, tension and a broad style base all rise. It is an output, not something to train directly.' },
+};
+/* The gap between what you flash and what you project is the most informative single
+   number here, and it is the one place where a real reference point exists. */
+function flashGap(scores) {
+    const f = Number(scores.flash), l = Number(scores.limit);
+    if (!isFinite(f) || !isFinite(l) || !scores.flash || !scores.limit) return null;
+    const gap = l - f;
+    if (gap <= 1) return { gap, verdict: 'narrow', text: 'A gap of ' + gap + ' grade' + (gap === 1 ? '' : 's') + ' is narrow. It usually means you are climbing close to your technical ceiling and strength is what is holding the top end down — the strength blocks are where your next grade comes from.' };
+    if (gap <= 4) return { gap, verdict: 'normal', text: 'A gap of ' + gap + ' grades is the usual spread for a boulderer at your level. It says your skill and your strength are roughly in balance, so the limiter is more likely tissue, tension or consistency than any one physical quality.' };
+    return { gap, verdict: 'wide', text: 'A gap of ' + gap + ' grades is wide. It usually means you have the strength for harder climbing but lose it to reading, commitment or unfamiliar styles — breadth and mileage pay better than another strength block.' };
+}
+function testConsistency(sessions, settings, ds) {
+    const from = addDays(ds, -28);
+    const done = (sessions || []).filter((s) => s.date > from && s.date <= ds && s.kind !== 'rest').length;
+    const target = Math.max(1, (settings.weeklyTarget || 4) * 4);
+    return { done, target, pct: Math.round((done / target) * 100) };
+}
+/* Ranking. Where a result can be compared with your last one, the direction of travel
+   carries most of the weight; where it cannot, your own rating of how much it limited you
+   does. Both beat a table of norms I would have had to make up. */
+function rankTest(entry, prev) {
+    const out = [];
+    for (const it of TEST_ITEMS) {
+        if (it.kind !== 'num') continue;
+        const fix = TEST_FIXES[it.id];
+        if (!fix || !fix.phase || fix.output) continue;
+        const v = Number((entry.scores || {})[it.id]);
+        if (!isFinite(v) || (entry.scores || {})[it.id] === '' || (entry.scores || {})[it.id] == null) continue;
+        const felt = Number((entry.felt || {})[it.id]) || 0;
+        const p = prev ? Number((prev.scores || {})[it.id]) : NaN;
+        let trend = null, moved = 0;
+        if (isFinite(p) && p !== 0) {
+            const better = it.better === 'low' ? v < p : v > p;
+            const same = v === p;
+            trend = same ? 'flat' : better ? 'up' : 'down';
+            moved = same ? 0 : better ? -1 : 2; // going backwards matters more than standing still
+        }
+        const score = felt * 2 + moved + (trend === null ? 1 : 0);
+        out.push({ id: it.id, name: it.name, unit: it.unit, value: v, prev: isFinite(p) ? p : null, trend, felt, score, fix });
+    }
+    const styles = ((entry.scores || {}).styles || []);
+    out.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    return { ranked: out, top: out.slice(0, 3), styles };
+}
 /* ---------- Grip positions (only for fingers a physio has cleared) ---------- */
 const GRIP_STAGES = {
     crimp: [
@@ -1248,7 +1785,7 @@ const DEFAULT_SETTINGS = {
     express: false, dailyShort: false, sound: true,
     tattooStart: null, tattooDays: TATTOO_DEFAULT_DAYS, tattooArea: 'other', modeBefore: null,
     modeSince: null, modeReviewSnooze: null, gripStage: 0, gripStageSince: null,
-    settingDates: [], away: null,
+    settingDates: [], away: null, events: [], flare: null,
     lastBackup: null, dailyHidden: [],
 };
 
@@ -1391,8 +1928,80 @@ function climbVolumeText(v) {
 /* ---------- Day type: setting days are a schedule you can override for any single day ---------- */
 /* A month with two shifts in it can't be written as a repeating weekday, so dates and the
    weekly pattern both count. Clear the weekday list and the dates stand on their own. */
+/* ---------- When the week doesn't go to plan ----------
+   Two things end blocks early, and neither is training: motivation and flare-ups. A plan
+   that only works on good days isn't a plan, it's a wish. Both of these keep the thread
+   intact rather than dropping you back to nothing. */
+const LOW_STATES = [
+    { id: 'tired', name: 'Just tired', line: 'Fine. Tired is the normal state of someone training properly.',
+      gives: 'A short version of today, warm-up and the main thing only.', how: 'express' },
+    { id: 'flat', name: 'Can’t face it', line: 'The session that happens beats the session that was correct.',
+      gives: 'Twenty minutes: warm up, climb easy, go home. It counts as a session and it keeps the streak.', how: 'minimum' },
+    { id: 'sore', name: 'Something hurts', line: 'Tell me where and the plan works around it rather than through it.',
+      gives: 'A session that avoids the area, and a flag on the Body tab if it keeps happening.', how: 'flare' },
+    { id: 'busy', name: 'No time', line: 'Fifteen minutes of the right thing is most of the benefit.',
+      gives: 'The single exercise from today that matters most, and nothing else.', how: 'one' },
+];
+/* A flare is a signal, not a failure. The plan steps back one notch and offers to come
+   back, rather than quietly carrying on as if nothing happened. */
+const FLARE_AREAS = [
+    { id: 'finger', name: 'A finger', avoid: ['grip'], back: 'build', note: 'Open hand only, nothing on small holds, and the crimp ladder stays where it is for another week.' },
+    { id: 'shoulder', name: 'Shoulder', avoid: ['push', 'pull'], back: null, note: 'Keep the rehab going, drop the pressing and the overhead work, and tell your physio how it started.' },
+    { id: 'elbow', name: 'Elbow', avoid: ['pull', 'grip'], back: null, note: 'Usually load that climbed too fast. Back off the pulling volume for a week before it becomes a month.' },
+    { id: 'back', name: 'Back', avoid: ['hinge', 'legs'], back: null, note: 'Drop the hinging and keep moving. Lying still tends to make it last longer.' },
+    { id: 'other', name: 'Somewhere else', avoid: [], back: null, note: 'Train around it. If it is still there in a week, get it looked at rather than training through it.' },
+];
+function activeFlare(settings, ds) {
+    const f = settings.flare;
+    if (!f || !f.from) return null;
+    const days = daysBetween(f.from, ds);
+    if (days > (f.days || 7)) return null;
+    const area = FLARE_AREAS.find((a) => a.id === f.area) || FLARE_AREAS[FLARE_AREAS.length - 1];
+    return { ...f, area, days, left: (f.days || 7) - days };
+}
+function flareFilters(flare) { return flare ? flare.area.avoid : []; }
+/* ---------- Events: the fixed points the plan has to bend around ----------
+   A comp you are setting for is not a comp you are climbing in, and the plan should treat
+   it as what it actually is: a very large block of work with a date on it. Two 8-hour
+   setting days back to back, then a day on your feet, is the biggest load in the month. */
+const EVENT_KINDS = {
+    setblock: { name: 'Setting block', climbing: false,
+        before: 'Back off two days out. You cannot train your way into being fresher for a setting block, but you can easily turn up tired.',
+        during: 'This is the training this week. Eat properly, keep the rehab going, and do not add sessions on top.',
+        after: 'Two easy days after. The temptation is to make up the missed sessions; that is how the week after a block gets written off too.' },
+    comp: { name: 'Competition', climbing: true,
+        before: 'Sharpen, do not build. Less volume, a few good moves, full rest the day before.',
+        during: 'Nothing to do but climb.',
+        after: 'Two or three easy days, then pick the plan back up where it was.' },
+    trip: { name: 'Climbing trip', climbing: true,
+        before: 'Arrive rested rather than fit. The last hard session should be three days out.',
+        during: 'Climb. The plan steps aside.',
+        after: 'A deload week, then back into the block.' },
+};
+function eventsOn(ds, settings) {
+    return (settings.events || []).filter((e) => e.from && e.to && ds >= e.from && ds <= e.to);
+}
+function eventWindow(ds, settings) {
+    const evs = (settings.events || []).filter((e) => e.from && e.to);
+    for (const e of evs) {
+        if (ds >= e.from && ds <= e.to) return { e, when: 'during', day: daysBetween(e.from, ds) + 1, total: daysBetween(e.from, e.to) + 1 };
+    }
+    let best = null;
+    for (const e of evs) {
+        if (ds < e.from) {
+            const d = daysBetween(ds, e.from);
+            if (d <= 3 && (!best || d < best.days)) best = { e, when: 'before', days: d };
+        } else if (ds > e.to) {
+            const d = daysBetween(e.to, ds);
+            if (d <= 2 && (!best || d < best.days)) best = { e, when: 'after', days: d };
+        }
+    }
+    return best;
+}
 function isSettingScheduled(ds, settings) {
-    return (settings.settingDates || []).indexOf(ds) >= 0 || (settings.settingDays || []).indexOf(dowOf(ds)) >= 0;
+    if ((settings.settingDates || []).indexOf(ds) >= 0) return true;
+    if (eventsOn(ds, settings).some((e) => e.kind === 'setblock')) return true;
+    return (settings.settingDays || []).indexOf(dowOf(ds)) >= 0;
 }
 // Away from your gym: the equipment sessions don't apply, and a thin week isn't a failure.
 function isAway(ds, settings) {
@@ -1403,6 +2012,13 @@ function awayLeft(ds, settings) {
     const a = settings.away;
     if (!a || !a.to) return null;
     return { from: a.from, to: a.to, days: daysBetween(ds, a.to) + 1, over: ds > a.to, day: daysBetween(a.from, ds) + 1, total: daysBetween(a.from, a.to) + 1 };
+}
+function eventDayType(ds, settings) {
+    const on = eventsOn(ds, settings);
+    if (!on.length) return null;
+    const ev = on[0];
+    if (ev.kind === 'setblock') return 'setting';
+    return null;
 }
 function dayTypeFor(ds, settings, plans) {
     const p = plans && plans[ds];
@@ -1422,7 +2038,7 @@ function settingStatus(ds, sessions, settings, plans) {
         return 'scheduled';
     return scheduled ? 'scheduled' : 'none';
 }
-const CLIMBING_TEMPLATES = ['CLIMB', 'R1', 'P1', 'P2', 'P3', 'P4'];
+const CLIMBING_TEMPLATES = ['CLIMB', 'R1', 'L1', 'V1', 'CV', 'CM', 'CS', 'CX', 'P1', 'P2', 'P3', 'P4'];
 function exOf(entry) { return (entry && entry.ex) || EX_BY_NAME[(entry || {}).name] || null; }
 const patsOf = (ex) => (!ex || !ex.pat ? [] : Array.isArray(ex.pat) ? ex.pat : [ex.pat]);
 /* ---------- What a session actually trained ----------
@@ -1603,6 +2219,10 @@ function getRecommendation({ sessions, checkins, settings, plans, ds }) {
     const avoid = MODES[mode].templates.filter((tid) => covered(tid));
     const basePick = pickRotation(sessions, mode, ds);
     let pick = recovery ? 'REC' : pickRotation(sessions, mode, ds, avoid);
+    // A session you chose yourself is the starting point, so the guards below (gates, a
+    // flare, an event, being away) apply to it too rather than only to the rotation's pick.
+    const pin = (plans[ds] || {}).templateId;
+    if (!recovery && pin && templateAllowed(pin, mode)) pick = pin;
     if (!recovery && dayType === 'train') {
         if (hardDays3 >= 2 && yRest)
             notes.push('You rested yesterday after ' + hardDays3 + ' hard sessions, so a normal session is fine.');
@@ -1624,12 +2244,44 @@ function getRecommendation({ sessions, checkins, settings, plans, ds }) {
         if (why.length && (pick === 'A' || pick === 'B' || pick === 'CORE'))
             notes.push('Keep it moderate and stop 3 reps short, because ' + why.join(' and ') + '.');
     }
+    const flare = activeFlare(settings, ds);
+    if (flare) {
+        notes.push(flare.area.name + ' flared ' + (flare.days === 0 ? 'today' : flare.days === 1 ? 'yesterday' : flare.days + ' days ago') + '. ' + flare.area.note);
+        const avoid = flareFilters(flare);
+        const hits = (tid) => { const t = TEMPLATES[tid]; if (!t) return false;
+            const pats = [].concat(t.main || [], ...(t.ex || []).map((e) => e.pat || []));
+            return avoid.some((a) => pats.indexOf(a) >= 0); };
+        if (avoid.length && hits(pick)) {
+            const alt = (MODES[mode].templates || []).concat(OPTIONAL_SESSIONS).find((t) => TEMPLATES[t] && !hits(t) && t !== pick);
+            if (alt) { notes.push('Swapped off ' + TEMPLATES[pick].name.toLowerCase() + ' because it loads the same area.'); pick = alt; }
+            else { notes.push('Everything in this block loads that area, so today is a rest day. That is the right answer, not a gap.'); pick = 'REC'; }
+        }
+    }
+    const win = eventWindow(ds, settings);
+    if (win) {
+        const info = EVENT_KINDS[win.e.kind] || EVENT_KINDS.setblock;
+        if (win.when === 'before') {
+            notes.push(win.e.name + ' in ' + win.days + ' day' + (win.days === 1 ? '' : 's') + '. ' + info.before);
+            if (win.days <= 2 && ['REC', 'CM', 'MIN', 'HOTEL', 'FR', 'SR'].indexOf(pick) < 0) {
+                notes.push('Swapped off ' + TEMPLATES[pick].name.toLowerCase() + ' so you arrive fresh.');
+                pick = settings.mode === 'capacity' ? 'CM' : 'REC';
+            }
+        } else if (win.when === 'after') {
+            notes.push(info.after);
+            if (win.days <= 1 && TEMPLATES[pick] && !TEMPLATES[pick].easy && pick !== 'REC' && pick !== 'CM') {
+                notes.push('The day after ' + win.e.name.toLowerCase() + ' is an easy one by default. Choose another session if you feel better than that.');
+                pick = settings.mode === 'capacity' ? 'CM' : 'REC';
+            }
+        }
+    }
+    const gate = templateGate(pick, settings);
+    if (gate) { notes.push(gate.why); pick = gate.fallback; }
     if (away && TEMPLATES[pick] && TEMPLATES[pick].needsGym) {
         notes.push(TEMPLATES[pick].name + ' needs a gym, so it waits until you\u2019re home. This one needs a floor.');
         pick = 'HOTEL';
     }
     return {
-        dayType, mode, templateId: pick, yStatus,
+        dayType, mode, templateId: pick, yStatus, flare,
         reasons, notes, fingerPain, fingerAlert: fingerPain !== null && fingerPain >= 4, gap, acwr, tattoo, away,
     };
 }
@@ -1989,9 +2641,32 @@ function buildStatus(ctx) {
     const upcoming = (settings.settingDates || []).filter((d) => d >= today).sort();
     L.push('Routesetting days: ' + ((settings.settingDays || []).map((d) => DOW_SHORT[d]).join(', ') || 'no weekly pattern') + (upcoming.length ? '; dated shifts ' + upcoming.map((d) => fmtDate(d)).join(', ') : ''));
     const aw = awayLeft(today, settings);
+    const evs = (settings.events || []).filter((e) => e.to >= today).sort((a, b) => (a.from < b.from ? -1 : 1));
+    if (evs.length) L.push('Coming up: ' + evs.slice(0, 3).map((e) => e.name + ' ' + fmtDate(e.from) + (e.to !== e.from ? '\u2013' + fmtDate(e.to) : '')).join('; '));
     if (aw && !aw.over) L.push('Away from my gym ' + fmtDate(aw.from) + ' to ' + fmtDate(aw.to) + ' (day ' + aw.day + ' of ' + aw.total + '). Bodyweight only for anything that needs a rack.');
     L.push('This week: ' + weekCount(sessions, today) + ' of my ' + settings.weeklyTarget + '-session target');
     L.push('Physio rehab this week (aim ' + REHAB_TARGET.text + ' each): ' + REHAB_IDS.map((tid) => TEMPLATES[tid].name.toLowerCase() + ' ' + rehabWeekCount(sessions, tid, today)).join(', '));
+    if (phaseIndex(settings.mode) >= 0 && settings.mode !== 'capacity') {
+        const bp = blockProgress(settings, today);
+        if (bp) L.push(bp.over
+            ? MODES[bp.mode].name + ' block: all ' + bp.of + ' weeks done' + (nextPhase(bp.mode) ? ', next is ' + MODES[nextPhase(bp.mode)].name.toLowerCase() : '') + '.'
+            : MODES[bp.mode].name + ' block: week ' + bp.n + ' of ' + bp.of + '. ' + bp.info.builds);
+    }
+    if (phaseIndex(settings.mode) >= 0) {
+        L.push('Paradigm progression: ' + PHASE_ORDER.map((m) => MODES[m].name + (m === settings.mode ? ' (here)' : '')).join(' \u2192 '));
+    }
+    if (settings.mode === 'capacity') {
+        const cw = capacityWeek(settings, today, sessions, plans);
+        L.push(cw.over
+            ? 'Capacity block: all ' + CAPACITY_WEEKS + ' weeks done, ready for the next block.'
+            : 'Capacity block: week ' + cw.n + ' of ' + cw.of + ' (' + cw.label.toLowerCase() + '), ' + cw.problems + ' problems a volume session at RPE ' + cw.rpe + '. Nothing maximal.'
+                + (cw.eased ? ' Stepped back a rung because of ' + cw.shifts + ' setting shifts this week.' : ''));
+    }
+    if (phaseIndex(settings.mode) >= 0) {
+        const mf2 = movementFocus(settings, today), sk2 = steepSkill(settings, today);
+        L.push('Movement focus this week: ' + mf2.name + ' \u2014 ' + mf2.cue);
+        L.push('Steep focus this week (' + sk2.kind + '): ' + sk2.name + ' \u2014 ' + sk2.cue);
+    }
     L.push(climbVolumeText(climbVolume(sessions, today)));
     const rec = getRecommendation({ sessions, checkins, settings, plans, ds: today });
     const t = TEMPLATES[rec.templateId];
@@ -2835,6 +3510,59 @@ const AWAY_PACK = [
     'Your portable edge. Bloc lifts need nothing else: a strap, a bag and something to put in it.',
     'Tape, and anything you normally use to warm up your fingers.',
 ];
+function RoughDayCard({ ctx }) {
+    const { settings, updateSettings, today, showToast, goTo } = ctx;
+    const [open, setOpen] = useState(false);
+    const [picked, setPicked] = useState(null);
+    const flare = activeFlare(settings, today);
+    if (flare) {
+        return (React.createElement("section", { className: "card", style: { '--accent': 'var(--rust)', paddingLeft: 20 } },
+            React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+            React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+                React.createElement("h2", { className: "h2", style: { margin: 0 } }, flare.area.name, " is flared"),
+                React.createElement("span", { className: "small" }, flare.left <= 0 ? 'Last day' : flare.left + ' days left')),
+            React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, flare.area.note),
+            React.createElement("p", { className: "note", style: { margin: '10px 0 0' } }, "The plan is working around it rather than through it. Nothing is lost: a week of training around a niggle costs you far less than a month of training into one."),
+            React.createElement("div", { className: "row", style: { marginTop: 10, gap: 8 } },
+                React.createElement("button", { className: "btn sm", onClick: () => { updateSettings({ flare: null }); showToast('Good'); } }, "It’s settled"),
+                React.createElement("button", { className: "link", onClick: () => goTo('body') }, "Log it properly"))));
+    }
+    if (!open) {
+        return React.createElement("button", { className: "note", style: { display: 'block', width: '100%', textAlign: 'left', marginTop: 12 }, onClick: () => setOpen(true) },
+            "Not feeling it today? Tap here instead of skipping.");
+    }
+    const state = LOW_STATES.find((x) => x.id === picked);
+    return (React.createElement("section", { className: "card", style: { '--accent': 'var(--sage)', paddingLeft: 20 } },
+        React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+        React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+            React.createElement("h2", { className: "h2", style: { margin: 0 } }, "What’s up?"),
+            React.createElement("button", { className: "link", style: { color: 'var(--muted)' }, onClick: () => { setOpen(false); setPicked(null); } }, "Never mind")),
+        React.createElement(ChipRow, { options: LOW_STATES.map((x) => ({ value: x.id, label: x.name })), value: picked, onChange: (v) => setPicked(v), small: true }),
+        state ? React.createElement("div", { style: { marginTop: 10 } },
+            React.createElement("p", { className: "small", style: { margin: 0, color: 'var(--text)' } }, state.line),
+            React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, state.gives),
+            state.how === 'express' ? React.createElement("button", { className: "btn primary sm", style: { marginTop: 10 }, onClick: () => { updateSettings({ express: true }); showToast('Short version on'); setOpen(false); } }, "Give me the short one") : null,
+            state.how === 'minimum' || state.how === 'one' ? React.createElement("button", { className: "btn primary sm", style: { marginTop: 10 }, onClick: () => { ctx.setPlanToday && ctx.setPlanToday('MIN'); updateSettings({ express: state.how === 'one' }); showToast('Twenty minutes it is'); setOpen(false); } }, "Just the minimum") : null,
+            state.how === 'flare' ? React.createElement("div", { style: { marginTop: 10 } },
+                React.createElement("div", { className: "label" }, "Where?"),
+                React.createElement(ChipRow, { options: FLARE_AREAS.map((a) => ({ value: a.id, label: a.name })), value: null, onChange: (v) => { if (!v) return;
+                    updateSettings({ flare: { area: v, from: today, days: 7 } }); showToast('Plan adjusted'); setOpen(false); }, small: true })) : null) : null));
+}
+function EventCard({ ctx, win }) {
+    const info = EVENT_KINDS[win.e.kind] || EVENT_KINDS.setblock;
+    const line = win.when === 'during' ? info.during : win.when === 'before' ? info.before : info.after;
+    const head = win.when === 'during' ? 'Day ' + win.day + ' of ' + win.total
+        : win.when === 'before' ? (win.days === 0 ? 'Today' : 'In ' + win.days + ' day' + (win.days === 1 ? '' : 's'))
+            : win.days === 0 ? 'Finished today' : win.days === 1 ? 'Yesterday' : win.days + ' days ago';
+    return (React.createElement("section", { className: "card", style: { '--accent': 'var(--gold)', paddingLeft: 20 } },
+        React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+        React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+            React.createElement("h2", { className: "h2", style: { margin: 0 } }, win.e.name),
+            React.createElement("span", { className: "small" }, head)),
+        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, line),
+        win.when === 'during' && win.e.kind === 'setblock'
+            ? React.createElement("p", { className: "note", style: { margin: '10px 0 0' } }, "Two long days back to back is more climbing volume than any week of the plan. It counts. Log it as a setting day and let the plan do the arithmetic.") : null));
+}
 function AwayCard({ ctx, away }) {
     const { settings, updateSettings, showToast } = ctx;
     const clear = () => { updateSettings({ away: null }); showToast('Welcome back'); };
@@ -2858,6 +3586,106 @@ function AwayCard({ ctx, away }) {
         React.createElement("ul", { className: "rule-list" }, AWAY_PACK.map((r) => React.createElement("li", { key: r }, r))),
         React.createElement("p", { className: "note", style: { margin: '10px 0 0' } }, "Sessions away still count. Log them like any other, and a gym session that isn\u2019t on the plan goes in under anything else you did."),
         React.createElement("button", { className: "link", style: { color: 'var(--muted)', marginTop: 10 }, onClick: clear }, "I\u2019m back early")));
+}
+function PhaseCard({ ctx, bp }) {
+    const [open, setOpen] = useState(false);
+    const nxt = nextPhase(bp.mode);
+    if (bp.over) {
+        return (React.createElement("section", { className: "card", style: { '--accent': 'var(--teal)', paddingLeft: 20 } },
+            React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+            React.createElement("h2", { className: "h2" }, "That’s the block"),
+            React.createElement("p", { className: "small" }, MODES[bp.mode].name, " has run its ", bp.of, " weeks. ",
+                nxt ? 'Next is ' + MODES[nxt].name.toLowerCase() + ', which spends what this one built. Change it in Body when you’re ready.'
+                    : 'After this one the cycle starts again at capacity.'),
+            React.createElement("p", { className: "note", style: { margin: '10px 0 0' } }, "An extra week here costs very little. Moving on while something is flaring costs a lot.")));
+    }
+    return (React.createElement("section", { className: "card", style: { '--accent': 'var(--teal)', paddingLeft: 20 } },
+        React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+        React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+            React.createElement("h2", { className: "h2", style: { margin: 0 } }, MODES[bp.mode].name),
+            React.createElement("span", { className: "small num" }, "Week ", bp.n, " of ", bp.of)),
+        React.createElement(Dots, { n: bp.n, of: bp.of }),
+        React.createElement("p", { className: "small", style: { margin: '8px 0 0' } }, bp.info.builds),
+        React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the detail' : 'Where this sits'),
+        open ? (React.createElement("div", { style: { marginTop: 8 } },
+            React.createElement("p", { className: "small", style: { margin: 0 } },
+                React.createElement("span", { style: { color: 'var(--text)' } }, "Spends: "), bp.info.spends),
+            React.createElement("p", { className: "small", style: { margin: '8px 0 0' } },
+                React.createElement("span", { style: { color: 'var(--text)' } }, "Done when: "), (bp.info.done || []).join('; '), "."),
+            React.createElement(PhaseStrip, { mode: bp.mode }))) : null));
+}
+function PhaseStrip({ mode }) {
+    const i = phaseIndex(mode);
+    return (React.createElement("div", { style: { display: 'flex', gap: 4, marginTop: 12, flexWrap: 'wrap' } }, PHASE_ORDER.map((m, j) => (
+        React.createElement("span", { key: m, className: 'pill' + (j === i ? ' monitoring' : ''), style: { opacity: j < i ? 0.45 : 1, fontSize: 11 } }, MODES[m].name)))));
+}
+function CapacityCard({ ctx, cap, focus }) {
+    const [open, setOpen] = useState(false);
+    if (cap.over) {
+        return (React.createElement("section", { className: "card", style: { '--accent': 'var(--teal)', paddingLeft: 20 } },
+            React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+            React.createElement("h2", { className: "h2" }, "That’s the six weeks"),
+            React.createElement("p", { className: "small" }, "The base is built. The next block spends it: basic strength first, then max strength, then power. Change the block in Body when you’re ready — there is no rush, and another week here costs nothing."),
+            React.createElement("p", { className: "note", style: { margin: '10px 0 0' } }, "Sharpness comes back within a session or two of climbing hard again. If it doesn’t, you went too long.")));
+    }
+    return (React.createElement("section", { className: "card", style: { '--accent': 'var(--blue)', paddingLeft: 20 } },
+        React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+        React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+            React.createElement("h2", { className: "h2", style: { margin: 0 } }, "Capacity block"),
+            React.createElement("span", { className: "small num" }, "Week ", cap.n, " of ", cap.of)),
+        React.createElement(Dots, { n: cap.n, of: cap.of }),
+        React.createElement("p", { className: "small", style: { margin: '8px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, cap.label, ". "),
+            cap.intent),
+        React.createElement("p", { className: "small", style: { margin: '8px 0 0' } },
+            "This week: ", React.createElement("span", { className: "num", style: { color: 'var(--text)' } }, cap.problems),
+            " problems a volume session, around RPE ", cap.rpe, ". ",
+            cap.deload ? 'Half volume, same care.' : 'Two goes a problem, then move on.'),
+        cap.eased ? React.createElement("p", { className: "note", style: { margin: '10px 0 0' } },
+            "You have ", cap.shifts, " setting shifts this week. That is already a lot of climbing volume, so the plan has stepped back a rung instead of stacking on top of it.") : null,
+        React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the rules' : 'What the block is for'),
+        open ? React.createElement("ul", { className: "rule-list", style: { marginTop: 8 } }, CAPACITY_RULES.map((r) => React.createElement("li", { key: r }, r))) : null));
+}
+function SteepCard({ ctx, skill }) {
+    const [open, setOpen] = useState(false);
+    return (React.createElement("section", { className: "card", style: { '--accent': 'var(--sky)', paddingLeft: 20 } },
+        React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+        React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+            React.createElement("h2", { className: "h2", style: { margin: 0 } }, "On steep ground"),
+            React.createElement("span", { className: "small" }, skill.kind === 'tension' ? 'Tension' : 'Technique', " · ", skill.i + 1, " of ", STEEP_SKILLS.length)),
+        React.createElement("p", { className: "sub", style: { margin: '2px 0 0', color: 'var(--text)' } }, skill.name),
+        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "“", skill.cue, "”")),
+        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, skill.drill),
+        React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the detail' : 'Why, and how to tell'),
+        open ? (React.createElement("div", { style: { marginTop: 8 } },
+            React.createElement("p", { className: "small", style: { margin: 0 } }, skill.why),
+            React.createElement("p", { className: "small", style: { margin: '8px 0 0' } },
+                React.createElement("span", { style: { color: 'var(--text)' } }, "Going wrong: "), skill.fail),
+            React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+                React.createElement("span", { style: { color: 'var(--text)' } }, "Going right: "), skill.good),
+            React.createElement("p", { className: "small", style: { margin: '10px 0 0' } }, "Two of the block’s five sessions are on steep ground: one for the technique, one for the volume. Both open with this, before the climbing."))) : null));
+}
+function MovementCard({ ctx, focus }) {
+    const [open, setOpen] = useState(false);
+    return (React.createElement("section", { className: "card", style: { '--accent': 'var(--plum)', paddingLeft: 20 } },
+        React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+        React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+            React.createElement("h2", { className: "h2", style: { margin: 0 } }, "Moving well"),
+            React.createElement("span", { className: "small" }, "Focus ", focus.i + 1, " of ", MOVEMENT_FOCUS.length)),
+        React.createElement("p", { className: "sub", style: { margin: '2px 0 0', color: 'var(--text)' } }, focus.name),
+        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "“", focus.cue, "” ")),
+        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, focus.drill),
+        React.createElement("p", { className: "note", style: { margin: '10px 0 0' } }, "Do this before the climbing, not after. Skill set down on tired arms doesn’t stick."),
+        React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the detail' : 'Why, and how to tell'),
+        open ? (React.createElement("div", { style: { marginTop: 8 } },
+            React.createElement("p", { className: "small", style: { margin: 0 } }, focus.why),
+            React.createElement("p", { className: "small", style: { margin: '8px 0 0' } },
+                React.createElement("span", { style: { color: 'var(--text)' } }, "Going wrong: "), focus.fail),
+            React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+                React.createElement("span", { style: { color: 'var(--text)' } }, "Going right: "), focus.good),
+            React.createElement("p", { className: "small", style: { margin: '10px 0 0' } }, "All six come round again next block, on harder ground."))) : null));
 }
 function TattooCard({ ctx, tattoo }) {
     const { settings, updateSettings, showToast } = ctx;
@@ -3029,7 +3857,9 @@ function TodayView({ ctx }) {
     // Rehab never uses up the day: the planned session stays on offer after it.
     const doneToday = sessions.filter((s) => s.date === today && s.kind === 'train' && isFinished(s) && !isRehab(s)).sort(byDateDesc);
     const showRehab = !active && rehabVisible(sessions, injuries, today);
-    const pinned = plan.templateId && templateAllowed(plan.templateId, settings.mode) ? plan.templateId : rec.templateId;
+    let pinned = plan.templateId && templateAllowed(plan.templateId, settings.mode) ? plan.templateId : rec.templateId;
+    const pinGate = templateGate(pinned, settings);
+    if (pinGate) pinned = pinGate.fallback;
     // A session you picked yourself still can't be done without the gym.
     const templateId = rec.away && TEMPLATES[pinned] && TEMPLATES[pinned].needsGym ? 'HOTEL' : pinned;
     const tpl = TEMPLATES[templateId];
@@ -3046,7 +3876,7 @@ function TodayView({ ctx }) {
     const showAssessment = settings.assessment !== 'done' && injuries.some((i) => i.status === 'active' && !i.assessed) &&
         !(settings.assessment === 'todo' && settings.assessmentSnooze && settings.assessmentSnooze > today);
     // Temporary modes run themselves out, so they don't need reviewing.
-    const age = settings.mode === 'tattoo' ? null : modeAge(settings, sessions, today);
+    const age = settings.mode === 'tattoo' || settings.mode === 'capacity' ? null : modeAge(settings, sessions, today);
     const modeReview = age && age.due && !(settings.modeReviewSnooze && settings.modeReviewSnooze > today) ? age : null;
     const start = (tid) => {
         setPlans((prev) => ({ ...prev, [today]: { ...(prev[today] || {}), templateId: tid, rest: false } }));
@@ -3076,6 +3906,7 @@ function TodayView({ ctx }) {
             setSessions((prev) => prev.filter((x) => x.id !== active.id));
     };
     const aw = awayLeft(today, settings);
+    const evWin = eventWindow(today, settings);
     const isSetting = rec.dayType === 'setting';
     const title = active ? active.label : isSetting ? 'Setting day' : plan.rest ? 'Rest day' : doneToday.length ? 'Done for today' : tpl.name;
     const subtitle = active ? (TEMPLATES[active.templateId] || {}).focus : isSetting ? 'Work comes first today' : plan.rest ? 'Recovery is part of the plan' : doneToday.length ? doneToday.map((s) => s.label).join(' and ') + ' logged' : tpl.focus;
@@ -3109,8 +3940,14 @@ function TodayView({ ctx }) {
             React.createElement("button", { className: "link", onClick: () => setCelebration(null) }, "Close"))) : null,
         rec.tattoo ? React.createElement(TattooCard, { ctx: ctx, tattoo: rec.tattoo }) : null,
         aw && (rec.away || aw.over) ? React.createElement(AwayCard, { ctx: ctx, away: aw }) : null,
+        evWin ? React.createElement(EventCard, { ctx: ctx, win: evWin }) : null,
+        !active ? React.createElement(RoughDayCard, { ctx: ctx }) : null,
         modeReview ? React.createElement(ModeReviewCard, { ctx: ctx, age: modeReview }) : null,
-        settings.mode === 'build' && !active ? React.createElement(CrimpCard, { ctx: ctx, crimp: crimpStage(settings, today) }) : null,
+        settings.mode === 'capacity' ? React.createElement(CapacityCard, { ctx: ctx, cap: capacityWeek(settings, today, sessions, plans), focus: movementFocus(settings, today) }) : null,
+        settings.mode !== 'capacity' && blockProgress(settings, today) ? React.createElement(PhaseCard, { ctx: ctx, bp: blockProgress(settings, today) }) : null,
+        phaseIndex(settings.mode) >= 0 && !active ? React.createElement(MovementCard, { ctx: ctx, focus: movementFocus(settings, today) }) : null,
+        phaseIndex(settings.mode) >= 0 && !active ? React.createElement(SteepCard, { ctx: ctx, skill: steepSkill(settings, today) }) : null,
+        (settings.mode === 'build' || phaseIndex(settings.mode) >= 0) && !active ? React.createElement(CrimpCard, { ctx: ctx, crimp: crimpStage(settings, today) }) : null,
         showAssessment ? React.createElement(AssessmentCard, { ctx: ctx }) : null,
         isSetting && !active ? React.createElement(SettingDayCard, { ctx: ctx }) : (React.createElement("div", null,
             !active && (!ci || ciEditing) && !doneToday.length ? (React.createElement(CheckinCard, { initial: ci, hasGrip: hasGrip, onCancel: ciEditing ? () => setCiEditing(false) : null, onSave: (d) => { setCheckins((prev) => ({ ...prev, [today]: { ...d, at: nowIso() } })); setCiEditing(false); }, onSkip: () => setCheckins((prev) => ({ ...prev, [today]: { skipped: true, at: nowIso() } })) })) : null,
@@ -3384,6 +4221,124 @@ function LogView({ ctx }) {
         adding ? React.createElement(LogSheet, { today: today, mode: settings.mode, onClose: () => setAdding(false), onSave: addPast }) : null));
 }
 /* ---------- Progress ---------- */
+const FELT_OPTS = [{ value: 0, label: 'Fine' }, { value: 1, label: 'A bit' }, { value: 2, label: 'A lot' }, { value: 3, label: 'This stopped me' }];
+function TestItemRow({ item, value, felt, onValue, onFelt }) {
+    const [open, setOpen] = useState(false);
+    return (React.createElement("div", { style: { padding: '14px 0', borderTop: '1px solid var(--line)' } },
+        React.createElement("div", { className: "row between", style: { alignItems: 'flex-start', gap: 12 } },
+            React.createElement("div", { style: { flex: 1 } },
+                React.createElement("div", { style: { fontWeight: 600 } }, item.name),
+                React.createElement("div", { className: "small" }, item.what)),
+            React.createElement("input", { className: "field", inputMode: "decimal", style: { width: 84, flex: 'none', textAlign: 'right' },
+                "aria-label": item.name + (item.unit ? ' in ' + item.unit : ''), value: value == null ? '' : value,
+                onChange: (e) => onValue(e.target.value.replace(',', '.').replace(/[^0-9.]/g, '')) })),
+        React.createElement("button", { className: "link", style: { marginTop: 6 }, onClick: () => setOpen(!open) }, open ? 'Hide how' : 'How to do it'),
+        open ? React.createElement("p", { className: "small", style: { margin: '6px 0 0', whiteSpace: 'pre-line' } }, item.how) : null,
+        value !== '' && value != null ? (React.createElement("div", { style: { marginTop: 10 } },
+            React.createElement("div", { className: "label", style: { marginBottom: 6 } }, "Did this feel like what stopped you?"),
+            React.createElement(ChipRow, { options: FELT_OPTS, value: felt == null ? null : Number(felt), onChange: (v) => onFelt(v), small: true }))) : null));
+}
+function TestPanel({ ctx, onClose }) {
+    const { today, sessions, settings, tests, setTests, showToast } = ctx;
+    const prior = (tests || []).slice().sort(byDateDesc);
+    const last = prior[0] || null;
+    const [step, setStep] = useState(last ? 'results' : 'intro');
+    const [scores, setScores] = useState({ styles: [] });
+    const [felt, setFelt] = useState({});
+    const setScore = (id, v) => setScores((p) => ({ ...p, [id]: v }));
+    const filled = TEST_ITEMS.filter((i) => i.kind === 'num' && scores[i.id] !== '' && scores[i.id] != null).length;
+    const save = () => {
+        const entry = { id: 'test-' + today + '-' + Math.random().toString(36).slice(2, 7), date: today, scores: scores, felt: felt };
+        setTests((p) => [...(p || []), entry]);
+        showToast('Test saved');
+        setStep('results');
+        setScores({ styles: [] });
+        setFelt({});
+    };
+    if (step === 'results') {
+        return React.createElement(TestResults, { ctx: ctx, onClose: onClose, onStart: () => { setStep('intro'); setScores({ styles: [] }); setFelt({}); } });
+    }
+    if (step === 'intro') {
+        return (React.createElement(Sheet, { title: "Where am I?", onClose: onClose },
+            React.createElement("p", { className: "small" }, "Two parts: about an hour on the wall, and half an hour off it. Nothing in it is maximal on your fingers, so it is safe to run at any stage of the ladder."),
+            React.createElement("p", { className: "small" }, "It is not a grading. It is a ranking: what to spend the next block on. Most of climbing has no honest population norms, so this compares you to two things that can be trusted — you last time, and your own read of what actually stopped you."),
+            React.createElement("ul", { className: "rule-list", style: { marginTop: 10 } },
+                React.createElement("li", null, "Warmed up and fresh, not at the end of a session."),
+                React.createElement("li", null, "Write down the problems and the circuit you used. A retest against different problems tells you nothing."),
+                React.createElement("li", null, "Score yourself harshly. A kind score costs you the information."),
+                React.createElement("li", null, "Best run at the start and the end of a block, so roughly every six weeks.")),
+            prior.length ? React.createElement("p", { className: "note", style: { marginTop: 12 } }, "Your last one was ", fmtDate(last.date), ". This one will be compared against it.") : null,
+            React.createElement("button", { className: "btn primary block", style: { marginTop: 16 }, onClick: () => setStep('wall') }, "Start"),
+            prior.length ? React.createElement("button", { className: "link", style: { marginTop: 12, display: 'block' }, onClick: () => setStep('results') }, "See the last one instead") : null));
+    }
+    const part = TEST_PARTS.find((p) => p.id === step);
+    const items = TEST_ITEMS.filter((i) => i.part === step);
+    const styles = testStylesFor(settings);
+    return (React.createElement(Sheet, { title: part.name, onClose: onClose },
+        React.createElement("p", { className: "small" }, part.intro),
+        React.createElement("p", { className: "note", style: { margin: '10px 0' } }, "Leave anything blank that you could not do today. A partial test still ranks."),
+        items.map((it) => (it.kind === 'styles'
+            ? React.createElement("div", { key: it.id, style: { padding: '14px 0', borderTop: '1px solid var(--line)' } },
+                React.createElement("div", { style: { fontWeight: 600 } }, it.name),
+                React.createElement("p", { className: "small", style: { margin: '2px 0 8px' } }, it.how),
+                React.createElement(ChipRow, { options: styles.map((s) => ({ value: s.id, label: s.name })), value: scores.styles || [], onChange: (v) => setScore('styles', v), multi: true, small: true }),
+                (settings.gripStage || 0) < 3 ? React.createElement("p", { className: "note", style: { marginTop: 8 } }, "Pockets and small edges are off the list until the crimp ladder reaches stage 3. Testing a style you are not allowed to climb tells you nothing you can act on.") : null)
+            : React.createElement(TestItemRow, { key: it.id, item: it, value: scores[it.id], felt: felt[it.id],
+                onValue: (v) => setScore(it.id, v), onFelt: (v) => setFelt((p) => ({ ...p, [it.id]: v })) }))),
+        step === 'wall'
+            ? React.createElement("button", { className: "btn primary block", style: { marginTop: 18 }, onClick: () => setStep('floor') }, "Next: off the wall")
+            : React.createElement("button", { className: "btn primary block", style: { marginTop: 18 }, disabled: filled === 0, onClick: save }, "Save the test"),
+        step === 'floor' ? React.createElement("button", { className: "link", style: { marginTop: 12, display: 'block' }, onClick: () => setStep('wall') }, "Back to the wall part") : null));
+}
+function TestResults({ ctx, onClose, onStart }) {
+    const { tests, sessions, settings, today } = ctx;
+    const prior = (tests || []).slice().sort(byDateDesc);
+    const entry = prior[0], prev = prior[1] || null;
+    if (!entry) {
+        return (React.createElement(Sheet, { title: "Where am I?", onClose: onClose },
+            React.createElement("p", { className: "small" }, "Nothing recorded yet."),
+            React.createElement("button", { className: "btn primary block", style: { marginTop: 16 }, onClick: onStart }, "Run the test")));
+    }
+    const { ranked, top, styles } = rankTest(entry, prev);
+    const gap = flashGap(entry.scores || {});
+    const con = testConsistency(sessions, settings, today);
+    const styleNames = (styles || []).map((id) => (TEST_STYLES.find((s) => s.id === id) || {}).name).filter(Boolean);
+    const arrow = (t) => (t === 'up' ? '↑' : t === 'down' ? '↓' : t === 'flat' ? '–' : '');
+    return (React.createElement(Sheet, { title: "What to work on", onClose: onClose },
+        React.createElement("p", { className: "small" }, "From ", fmtDate(entry.date), prev ? ', against ' + fmtDate(prev.date) : ', your first one — the next will have something to compare against'),
+        top.length ? React.createElement("div", { style: { marginTop: 14 } },
+            React.createElement("div", { className: "label" }, "The top of the list"),
+            top.map((r, i) => (React.createElement("div", { key: r.id, className: "card", style: { '--accent': i === 0 ? 'var(--rust)' : 'var(--ochre)', paddingLeft: 18, marginTop: 10 } },
+                React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+                    React.createElement("span", { style: { fontWeight: 600 } }, r.fix.label),
+                    React.createElement("span", { className: "small num" }, fmtNum(r.value), " ", r.unit, " ", arrow(r.trend))),
+                React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, r.fix.note),
+                r.fix.sessions.filter((t) => TEMPLATES[t]).length ? React.createElement("p", { className: "note", style: { margin: '8px 0 0' } },
+                    "In the plan: ", r.fix.sessions.map((t) => (TEMPLATES[t] || {}).name).filter(Boolean).join(', '),
+                    r.fix.phase && MODES[r.fix.phase] ? ' · ' + MODES[r.fix.phase].name + ' block' : '') : null)))) : null,
+        gap ? React.createElement("div", { className: "card", style: { marginTop: 14 } },
+            React.createElement("div", { style: { fontWeight: 600 } }, "Flash to limit: ", gap.gap, " grade", gap.gap === 1 ? '' : 's'),
+            React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, gap.text)) : null,
+        styleNames.length ? React.createElement("div", { className: "card", style: { marginTop: 14 } },
+            React.createElement("div", { style: { fontWeight: 600 } }, "Styles that beat you"),
+            React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, styleNames.join(', '), "."),
+            React.createElement("p", { className: "note", style: { margin: '8px 0 0' } }, "Put one of these in every volume session rather than a block of its own. Style gaps close with exposure, not with a programme.")) : null,
+        React.createElement("div", { className: "card", style: { marginTop: 14 } },
+            React.createElement("div", { style: { fontWeight: 600 } }, "Consistency"),
+            React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+                con.done, " sessions in the last four weeks against a target of ", con.target, ". ",
+                con.pct >= 85 ? 'That is the number that makes every other number on this page move.'
+                    : con.pct >= 60 ? 'Worth fixing before any of the physical qualities above. A block half-done trains nothing in particular.'
+                        : 'This is your real limiter, ahead of anything else on this page. Shorter sessions you actually finish beat better sessions you do not.')),
+        React.createElement("div", { className: "label", style: { marginTop: 18 } }, "Everything, ranked"),
+        React.createElement("section", { className: "card", style: { padding: '4px 16px' } }, ranked.map((r) => (React.createElement("div", { key: r.id, className: "list-row", style: { cursor: 'default' } },
+            React.createElement("span", { style: { textAlign: 'left' } },
+                React.createElement("span", { style: { display: 'block' } }, r.name),
+                React.createElement("span", { className: "small" }, r.prev != null ? 'was ' + fmtNum(r.prev) + ' ' + r.unit : 'first time')),
+            React.createElement("span", { className: "num", style: { fontSize: 16, whiteSpace: 'nowrap' } }, fmtNum(r.value), " ", r.unit, " ", arrow(r.trend)))))),
+        React.createElement("button", { className: "btn block", style: { marginTop: 18 }, onClick: onStart }, "Run it again"),
+        React.createElement("p", { className: "note", style: { marginTop: 12 } }, "Nothing here is a verdict on you. It is a list of what the next six weeks should be pointed at.")));
+}
 function BenchmarkSheet({ test, today, onSave, onClose }) {
     const [value, setValue] = useState('');
     return (React.createElement(Sheet, { title: test.name, onClose: onClose },
@@ -3452,8 +4407,11 @@ function RehabProgress({ sessions, today }) {
             "."))));
 }
 function ProgressView({ ctx }) {
-    const { sessions, benchmarks, setBenchmarks, settings, today, showToast } = ctx;
+    const { sessions, benchmarks, setBenchmarks, settings, today, showToast, tests } = ctx;
     const [testing, setTesting] = useState(null);
+    const [panel, setPanel] = useState(false);
+    const lastWhere = (tests || []).slice().sort(byDateDesc)[0];
+    const whereDue = !lastWhere || daysBetween(lastWhere.date, today) >= 35;
     const target = settings.weeklyTarget || 3;
     const streak = weeksOnTarget(sessions, today, target);
     const monthN = countBetween(sessions, addDays(today, -29), today);
@@ -3474,6 +4432,16 @@ function ProgressView({ ctx }) {
                 React.createElement("div", { style: { textAlign: 'right' } },
                     React.createElement("div", { className: "num", style: { fontSize: 34, fontWeight: 700, lineHeight: 1 } }, monthN),
                     React.createElement("div", { className: "small" }, "sessions in 30 days")))),
+        React.createElement("section", { className: "card", style: { '--accent': 'var(--plum)', paddingLeft: 20 } },
+            React.createElement("span", { className: "tape", "aria-hidden": "true" }),
+            React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+                React.createElement("h2", { className: "h2", style: { margin: 0 } }, "Where am I?"),
+                whereDue ? React.createElement("span", { className: "pill monitoring" }, "Due") : null),
+            React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+                lastWhere ? 'Last run ' + fmtDate(lastWhere.date) + '. It ranks what the next block should be pointed at.'
+                    : 'An hour on the wall and half an hour off it, and it tells you what the next block should be pointed at. Nothing in it is maximal on your fingers.'),
+            React.createElement("button", { className: "btn primary sm", style: { marginTop: 10 }, onClick: () => setPanel(true) }, lastWhere ? 'See it, or run it again' : 'Run the test')),
+        panel ? React.createElement(TestPanel, { ctx: ctx, onClose: () => setPanel(false) }) : null,
         React.createElement(RehabProgress, { sessions: sessions, today: today }),
         React.createElement("div", { className: "row between" },
             React.createElement("h2", { className: "h2", style: { margin: '8px 0' } }, "Benchmarks"),
@@ -3534,9 +4502,19 @@ function InjurySheet({ injury, onSave, onDelete, onClose }) {
         injury ? React.createElement("button", { className: "link", style: { color: 'var(--rust)' }, onClick: () => { if (window.confirm('Delete this injury?'))
                 onDelete(d.id); } }, "Delete injury") : null));
 }
+function BlockDoneChecklist({ mode }) {
+    const info = PHASE_INFO[mode];
+    if (!info) return null;
+    return (React.createElement("div", { className: "card", style: { marginBottom: 14 } },
+        React.createElement("div", { style: { fontWeight: 600 } }, "What this block is for"),
+        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Builds: "), info.builds),
+        React.createElement("p", { className: "small", style: { margin: '4px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Spends: "), info.spends)));
+}
 function ModeSheet({ mode, settings, today, onSet, onTattoo, onClose }) {
-    const [c1, setC1] = useState(false);
-    const [c2, setC2] = useState(false);
+    const [checked, setChecked] = useState({});
+    const tick = (k) => setChecked((p) => ({ ...p, [k]: !p[k] }));
     const [ink, setInk] = useState(false);
     const [start, setStart] = useState(today);
     const [days, setDays] = useState(String(settings && settings.tattooDays ? settings.tattooDays : TATTOO_DEFAULT_DAYS));
@@ -3573,9 +4551,9 @@ function ModeSheet({ mode, settings, today, onSet, onTattoo, onClose }) {
     const Step = ({ id, title, blurb, need, go }) => (React.createElement("div", { style: { marginTop: 16 } },
         React.createElement("div", { className: "label", style: { marginTop: 0 } }, title),
         React.createElement("p", { className: "small", style: { margin: '0 0 6px' } }, blurb),
-        need ? need.map((n, k) => React.createElement(CheckLine, { key: k, on: k ? c2 : c1, set: k ? setC2 : setC1, text: n })) : null,
+        need ? need.map((n, k) => React.createElement(CheckLine, { key: id + k, on: !!checked[id + k], set: () => tick(id + k), text: n })) : null,
         React.createElement("button", { className: "btn primary block", style: { marginTop: 10 },
-            disabled: need ? (need.length > 1 ? !(c1 && c2) : !c1) : false, onClick: go }, "Switch to " + MODES[id].name.toLowerCase())));
+            disabled: need ? !need.every((n, k) => checked[id + k]) : false, onClick: go }, "Switch to " + MODES[id].name.toLowerCase())));
     const back = (id, label) => React.createElement("button", { key: id, className: "btn block", style: { marginTop: 10 }, onClick: () => onSet(id) }, label);
     return (React.createElement(Sheet, { title: "Change mode", onClose: onClose },
         mode === 'layoff' ? (React.createElement("div", null,
@@ -3594,6 +4572,10 @@ function ModeSheet({ mode, settings, today, onSet, onTattoo, onClose }) {
                 go: () => onSet('build', { weeklyTarget: 4 }) }),
             back('layoff', 'Back to the rebuild'))) : null,
         mode === 'build' ? (React.createElement("div", null,
+            React.createElement(Step, { id: 'capacity', title: 'Start a capacity block',
+                blurb: 'Six weeks of base: a lot of climbing well under your limit, nothing maximal. Two of its five sessions are on steep ground, and each week has one movement focus and one steep focus. You will feel less sharp for a fortnight.',
+                need: ['I understand there are no limit sessions or projects for six weeks'],
+                go: () => onSet('capacity', { weeklyTarget: 4 }) }),
             React.createElement(Step, { id: 'full', title: 'The whole plan',
                 blurb: 'Power endurance, grip positions, technique and outdoor days. This one assumes you can crimp.',
                 need: ['My physio has cleared me for full training, including crimping', 'I am through the crimp ladder with no flare-ups'],
@@ -3601,8 +4583,31 @@ function ModeSheet({ mode, settings, today, onSet, onTattoo, onClose }) {
             React.createElement("p", { className: "small", style: { marginTop: 16 } }, "Something flared up? Step back any time. No questions asked."),
             back('return', 'Back to grip reintroduction'),
             back('layoff', 'Back to the rebuild'))) : null,
+        PHASE_ORDER.indexOf(mode) >= 0 ? (React.createElement("div", null,
+            React.createElement("p", { className: "small" }, "The blocks run in order, and each one spends what the last one built. ",
+                nextPhase(mode) ? 'Next is ' + MODES[nextPhase(mode)].name.toLowerCase() + '.' : 'This is the last one; after it, start again at capacity.'),
+            React.createElement(BlockDoneChecklist, { mode: mode }),
+            nextPhase(mode) ? React.createElement(Step, { id: nextPhase(mode), title: 'Move on to ' + MODES[nextPhase(mode)].name.toLowerCase(),
+                blurb: MODES[nextPhase(mode)].desc,
+                need: (PHASE_INFO[mode] || {}).done || [],
+                go: () => onSet(nextPhase(mode)) }) : React.createElement(Step, { id: 'capacity', title: 'Start the cycle again',
+                blurb: MODES.capacity.desc,
+                need: ['I have had my go at the thing this was for'],
+                go: () => onSet('capacity', { weeklyTarget: 4 }) }),
+            mode !== 'capacity' ? React.createElement(Step, { id: 'capacity', title: 'Back to a capacity block',
+                blurb: 'Feeling permanently flat, coming back from time off, or something keeps tweaking. Six weeks under your limit rebuilds the base the last blocks spent.',
+                need: ['I understand there are no limit sessions or projects for six weeks'],
+                go: () => onSet('capacity', { weeklyTarget: 4 }) }) : null,
+            React.createElement("p", { className: "small", style: { marginTop: 16 } }, "Something flared up? Step back any time. No questions asked."),
+            back('build', 'Back to bouldering, open hand'),
+            back('return', 'Back to grip reintroduction'),
+            back('layoff', 'Back to the rebuild'))) : null,
         mode === 'full' ? (React.createElement("div", null,
             React.createElement("p", { className: "small" }, "Something flared up? Step back any time. No questions asked."),
+            React.createElement(Step, { id: 'capacity', title: 'Start the Paradigm cycle',
+                blurb: 'Capacity, then basic strength, then max strength, then power and PE, then performance. Six weeks under your limit to begin, and each block after it spends what the last one built.',
+                need: ['I understand there are no limit sessions or projects for six weeks'],
+                go: () => onSet('capacity', { weeklyTarget: 4 }) }),
             back('build', 'Back to bouldering, open hand'),
             back('return', 'Back to grip reintroduction'),
             back('layoff', 'Back to the rebuild'))) : null,
@@ -3847,6 +4852,39 @@ function NutritionView({ onBack }) {
         React.createElement("div", { className: "label" }, "Easy swaps"),
         React.createElement("section", { className: "card", style: { padding: '4px 16px' } }, NUTRITION_SWAPS.map((s) => React.createElement("p", { key: s, className: "list-row", style: { margin: 0 } }, s)))));
 }
+function EventsSettings({ ctx }) {
+    const { settings, updateSettings, today, showToast } = ctx;
+    const [kind, setKind] = useState('setblock');
+    const [name, setName] = useState('');
+    const [from, setFrom] = useState('');
+    const [to, setTo] = useState('');
+    const list = (settings.events || []).slice().sort((a, b) => (a.from < b.from ? -1 : 1));
+    const add = () => {
+        if (!from) return;
+        const ev = { id: 'ev-' + from + '-' + Math.random().toString(36).slice(2, 6), kind: kind,
+            name: name.trim() || EVENT_KINDS[kind].name, from: from, to: to || from };
+        updateSettings({ events: list.concat([ev]) });
+        setName(''); setFrom(''); setTo('');
+        showToast('Added');
+    };
+    return (React.createElement("section", { className: "card" },
+        React.createElement("h2", { className: "h3" }, "Fixed points"),
+        React.createElement("p", { className: "small" }, "Setting blocks, comps and trips. The plan backs off before them, stands aside during, and gives you easy days after, instead of you remembering to do all that."),
+        list.length ? React.createElement("div", { style: { margin: '10px 0' } }, list.map((e) => (React.createElement("div", { key: e.id, className: "list-row" },
+            React.createElement("span", { style: { textAlign: 'left' } },
+                React.createElement("span", { style: { display: 'block' } }, e.name),
+                React.createElement("span", { className: "small" }, fmtDate(e.from), e.to !== e.from ? ' – ' + fmtDate(e.to) : '', ' · ', (EVENT_KINDS[e.kind] || {}).name || e.kind)),
+            React.createElement("button", { className: "link", style: { color: 'var(--muted)' }, "aria-label": 'Remove ' + e.name, onClick: () => updateSettings({ events: list.filter((x) => x.id !== e.id) }) }, "Remove"))))) : null,
+        React.createElement("div", { className: "label", style: { marginTop: 10 } }, "Add one"),
+        React.createElement(ChipRow, { options: Object.keys(EVENT_KINDS).map((k) => ({ value: k, label: EVENT_KINDS[k].name })), value: kind, onChange: (v) => setKind(v || kind), small: true }),
+        React.createElement("input", { className: "field text", style: { marginTop: 8 }, placeholder: 'Name (optional)', "aria-label": "Event name", value: name, onChange: (e) => setName(e.target.value) }),
+        React.createElement("div", { className: "row", style: { marginTop: 8 } },
+            React.createElement("label", { className: "small", style: { flex: 1 } }, "From",
+                React.createElement("input", { className: "field", type: "date", "aria-label": "Event from", value: from, onChange: (e) => setFrom(e.target.value) })),
+            React.createElement("label", { className: "small", style: { flex: 1 } }, "Until",
+                React.createElement("input", { className: "field", type: "date", "aria-label": "Event until", value: to, onChange: (e) => setTo(e.target.value) }))),
+        React.createElement("button", { className: "btn sm", style: { marginTop: 10 }, disabled: !from, onClick: add }, "Add")));
+}
 function SettingsView({ ctx, onBack }) {
     const { settings, updateSettings, showToast, today } = ctx;
     const [restoreText, setRestoreText] = useState('');
@@ -3878,6 +4916,7 @@ function SettingsView({ ctx, onBack }) {
                 const v = e.target.value;
                 if (v && (settings.settingDates || []).indexOf(v) < 0) updateSettings({ settingDates: (settings.settingDates || []).concat([v]).sort() });
             } })),
+        React.createElement(EventsSettings, { ctx: ctx }),
         React.createElement("section", { className: "card" },
             React.createElement("h2", { className: "h3" }, "Away from your gym"),
             React.createElement("p", { className: "small" }, "A trip, with no rack and no machines. While it runs, anything needing a gym is swapped for a bodyweight session, and a thin week stops counting as a gap."),
@@ -3993,6 +5032,7 @@ function App() {
     const [customDaily, setCustomDaily] = useStore('customDaily', []);
     const [customEx, setCustomEx] = useStore('customEx', []);
     const [physio, setPhysio] = useStore('physio', { notes: '' });
+    const [tests, setTests] = useStore('tests', []);
     const [toast, setToast] = useState(null);
     const [today, setToday] = useState(localDate());
     const [dailyFocus, setDailyFocus] = useState(0);
@@ -4014,9 +5054,10 @@ function App() {
         return () => { clearInterval(t); document.removeEventListener('visibilitychange', v); };
     }, []);
     useEffect(() => { window.scrollTo(0, 0); }, [tab, sub]);
-    const ctx = { today, sessions, setSessions, checkins, setCheckins, daily, setDaily, injuries, setInjuries, benchmarks, setBenchmarks, settings, updateSettings, plans, setPlans, customDaily, setCustomDaily, customEx, setCustomEx, physio: physio || { notes: '' }, setPhysio, showToast,
+    const ctx = { today, sessions, setSessions, checkins, setCheckins, daily, setDaily, injuries, setInjuries, benchmarks, setBenchmarks, tests, setTests, settings, updateSettings, plans, setPlans, customDaily, setCustomDaily, customEx, setCustomEx, physio: physio || { notes: '' }, setPhysio, showToast,
         dailyFocus, clearDailyFocus: () => setDailyFocus(0), openDaily: () => { setTab('today'); setSub(null); setDailyFocus((n) => n + 1); },
-        goTo: (t) => { setTab(t); setSub(null); } };
+        goTo: (t) => { setTab(t); setSub(null); },
+        setPlanToday: (tid) => setPlans((prev) => ({ ...prev, [today]: { ...(prev[today] || {}), templateId: tid, rest: false, dayType: 'train' } })) };
     return (React.createElement("div", { className: "app" },
         tab === 'today' ? React.createElement(TodayView, { ctx: ctx }) : null,
         tab === 'log' ? React.createElement(LogView, { ctx: ctx }) : null,
