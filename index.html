@@ -466,7 +466,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
    No personal or medical details live in this code. Everything about the person using it
    (injuries, logs, check-ins, notes) is stored only on their own device. */
 const { useState, useEffect, useRef, useCallback } = React;
-const APP_VERSION = '4.0';
+const APP_VERSION = '4.1';
 const APP_BUILD = '2026-11-09';
 const NS = 'tc3:';
 const OLD_NS = 'training-companion:';
@@ -1447,6 +1447,24 @@ Object.keys(TEMPLATES).forEach((k) => TEMPLATES[k].ex.forEach((ex) => { if (!EX_
 function templateAllowed(tid, mode) {
     return OPTIONAL_SESSIONS.indexOf(tid) >= 0 || (MODES[mode] && MODES[mode].templates.indexOf(tid) >= 0);
 }
+/* Tattoo recovery is a safety state, so it keeps its own short list. Everywhere else, any
+   session you deliberately pick is yours to pick: the block decides what the plan offers
+   you, not what you are allowed to do. */
+const TATTOO_TEMPLATES = ['TW', 'TM', 'TS', 'TC'];
+function templateChoosable(tid, mode) {
+    if (!TEMPLATES[tid]) return false;
+    if (mode === 'tattoo') return templateAllowed(tid, mode) || tid === 'REC';
+    return TATTOO_TEMPLATES.indexOf(tid) < 0;
+}
+/* The sessions the chooser offers: this block's first, then everything else. */
+function choosableGroups(mode) {
+    const mine = (MODES[mode] ? MODES[mode].templates : []).concat(OPTIONAL_SESSIONS).filter((t) => TEMPLATES[t]);
+    const rest = Object.keys(TEMPLATES).filter((t) => mine.indexOf(t) < 0 && templateChoosable(t, mode));
+    return [
+        { id: 'block', label: null, ids: mine },
+        { id: 'other', label: 'From other blocks', note: 'Yours to pick any time. The plan goes back to this block tomorrow.', ids: rest },
+    ].filter((g) => g.ids.length);
+}
 /* ---------- Daily essentials: about 12 minutes, or the four marked key when the day is short ---------- */
 const DAILY_SHORT_MINS = 6;
 const DAILY_CORE = [
@@ -2222,7 +2240,10 @@ function getRecommendation({ sessions, checkins, settings, plans, ds }) {
     // A session you chose yourself is the starting point, so the guards below (gates, a
     // flare, an event, being away) apply to it too rather than only to the rotation's pick.
     const pin = (plans[ds] || {}).templateId;
-    if (!recovery && pin && templateAllowed(pin, mode)) pick = pin;
+    if (!recovery && pin && templateChoosable(pin, mode)) {
+        pick = pin;
+        if (!templateAllowed(pin, mode)) notes.push(TEMPLATES[pin].name + ' is not part of this block, but it is your call. The plan picks up where it was tomorrow.');
+    }
     if (!recovery && dayType === 'train') {
         if (hardDays3 >= 2 && yRest)
             notes.push('You rested yesterday after ' + hardDays3 + ' hard sessions, so a normal session is fine.');
@@ -3371,19 +3392,24 @@ function FinishSheet({ session, onSave, onClose }) {
         React.createElement("textarea", { className: "field", "aria-label": "Session notes", placeholder: rehab ? 'How it felt, anything to tell your physio' : 'Style, how the finger felt, anything worth remembering', value: notes, onChange: (e) => setNotes(e.target.value) }),
         React.createElement("button", { className: "btn primary block", style: { marginTop: 16 }, disabled: !rehab && !rpe, onClick: () => onSave(rehab ? null : rpe, Number(mins) || null, notes.trim(), rehab ? pain : null) }, "Save session")));
 }
-function SwapSheet({ mode, currentId, onPick, onRest, onClose }) {
-    const ids = MODES[mode].templates.concat(OPTIONAL_SESSIONS);
+function SwapSheet({ mode, currentId, settings, onPick, onRest, onClose }) {
+    const groups = choosableGroups(mode);
     return (React.createElement(Sheet, { title: "Choose a session", onClose: onClose },
-        ids.map((id) => {
-            const t = TEMPLATES[id];
-            return (React.createElement("button", { key: id, className: "option", style: { '--accent': t.color, borderColor: id === currentId ? t.color : undefined }, onClick: () => onPick(id) },
-                React.createElement("strong", null, t.name),
-                React.createElement("span", null,
-                    t.focus,
-                    ", about ",
-                    t.mins,
-                    " minutes")));
-        }),
+        groups.map((g) => React.createElement("div", { key: g.id },
+            g.label ? React.createElement("div", { className: "label", style: { marginTop: 18 } }, g.label) : null,
+            g.note ? React.createElement("p", { className: "small", style: { margin: '0 0 8px' } }, g.note) : null,
+            g.ids.map((id) => {
+                const t = TEMPLATES[id];
+                const gate = settings ? templateGate(id, settings) : null;
+                return (React.createElement("button", { key: id, className: "option", style: { '--accent': t.color, borderColor: id === currentId ? t.color : undefined }, onClick: () => onPick(id) },
+                    React.createElement("strong", null, t.name),
+                    React.createElement("span", null,
+                        t.focus,
+                        ", about ",
+                        t.mins,
+                        " minutes",
+                        gate ? ' · not yet: it waits for the crimp ladder' : '')));
+            }))),
         React.createElement("button", { className: "option", onClick: onRest },
             React.createElement("strong", null, "Rest today"),
             React.createElement("span", null, "Your daily checklist still counts"))));
@@ -3857,7 +3883,7 @@ function TodayView({ ctx }) {
     // Rehab never uses up the day: the planned session stays on offer after it.
     const doneToday = sessions.filter((s) => s.date === today && s.kind === 'train' && isFinished(s) && !isRehab(s)).sort(byDateDesc);
     const showRehab = !active && rehabVisible(sessions, injuries, today);
-    let pinned = plan.templateId && templateAllowed(plan.templateId, settings.mode) ? plan.templateId : rec.templateId;
+    let pinned = plan.templateId && templateChoosable(plan.templateId, settings.mode) ? plan.templateId : rec.templateId;
     const pinGate = templateGate(pinned, settings);
     if (pinGate) pinned = pinGate.fallback;
     // A session you picked yourself still can't be done without the gym.
@@ -4041,7 +4067,7 @@ function TodayView({ ctx }) {
         showRehab ? React.createElement(RehabCard, { ctx: ctx, rec: rec, onStart: startRehab }) : null,
         React.createElement(DailyCard, { ctx: ctx }),
         plans[today] && plans[today].dayType === 'setting' && (settings.settingDays || []).indexOf(dowOf(today)) < 0 ? (React.createElement("button", { className: "link", style: { color: 'var(--muted)' }, onClick: () => setPlans((prev) => ({ ...prev, [today]: { ...(prev[today] || {}), dayType: null } })) }, "Undo: not a setting day after all")) : null,
-        swapOpen ? (React.createElement(SwapSheet, { mode: settings.mode, currentId: templateId, onClose: () => setSwapOpen(false), onPick: (id) => { setSwapOpen(false); if (doneToday.length)
+        swapOpen ? (React.createElement(SwapSheet, { mode: settings.mode, settings: settings, currentId: templateId, onClose: () => setSwapOpen(false), onPick: (id) => { setSwapOpen(false); if (doneToday.length)
                 start(id);
             else
                 setPlans((prev) => ({ ...prev, [today]: { ...(prev[today] || {}), templateId: id, rest: false } })); }, onRest: () => { setSwapOpen(false); setPlans((prev) => ({ ...prev, [today]: { ...(prev[today] || {}), rest: true } })); showToast('Rest day logged'); } })) : null,
