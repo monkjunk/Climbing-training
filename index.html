@@ -466,7 +466,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
    No personal or medical details live in this code. Everything about the person using it
    (injuries, logs, check-ins, notes) is stored only on their own device. */
 const { useState, useEffect, useRef, useCallback } = React;
-const APP_VERSION = '4.3';
+const APP_VERSION = '4.5';
 const APP_BUILD = '2026-11-09';
 const NS = 'tc3:';
 const OLD_NS = 'training-companion:';
@@ -719,13 +719,13 @@ function phaseIndex(mode) { return PHASE_ORDER.indexOf(mode); }
 function nextPhase(mode) { const i = phaseIndex(mode); return i >= 0 && i < PHASE_ORDER.length - 1 ? PHASE_ORDER[i + 1] : null; }
 function phaseWeeks(mode) { return (PHASE_INFO[mode] || {}).weeks || null; }
 /* Where you are in the block, for any phase, not just capacity. */
-function blockProgress(settings, ds) {
+function blockProgress(settings, ds, sessions) {
     const mode = settings.mode;
     const total = phaseWeeks(mode);
     if (!total) return null;
-    const a = modeAge(settings, null, ds);
+    const a = modeAge(settings, sessions, ds);
     const n = a ? a.weeks + 1 : 1;
-    return { n, of: total, over: n > total, left: Math.max(0, total - n), mode, info: PHASE_INFO[mode] };
+    return { n, of: total, over: n > total, left: Math.max(0, total - n), mode, info: PHASE_INFO[mode], since: a ? a.since : null, dated: !!a };
 }
 
 /* ---------- Movement quality: one thing at a time, trained fresh ----------
@@ -741,19 +741,19 @@ const MOVEMENT_FOCUS = [
       fail: 'Scraping, re-adjusting, or the foot skating off as you weight it.',
       good: 'Every foot arrives once, on the part of the hold you picked, and stays.' },
     { id: 'arms', name: 'Straight arms',
-      cue: 'Hang off the skeleton, move from the legs.',
+      cue: 'Reach with the arm already long.',
       why: 'Bent arms burn forearms and lock you into one position. It is the single biggest difference between climbing that looks hard and climbing that looks easy.',
       unit: { kind: 'problems', restSec: 90, on: 'One easy problem, arms straight until the feet are set and the hips have moved. Pull only to finish the reach.', reset: 'If you catch yourself reaching with a bent arm, drop off and start the problem again.' },
       drill: 'Easy problems with a rule: arms stay straight until your feet are set and your hips have moved. Pull only to finish the reach.',
       fail: 'Reaching with the arm already bent, or pulling in before the foot is loaded.',
       good: 'The pull happens last and lasts a moment.' },
-    { id: 'hips', name: 'Hips to the wall',
-      cue: 'Turn in rather than pull in.',
-      why: 'Getting close to the wall with your hips costs nothing. Doing it with your arms costs everything.',
-      unit: { kind: 'problems', restSec: 90, on: 'One steep moderate, every reach taken in a backstep or a drop knee, even where it is not needed.', reset: 'A reach made square-on does not count. Reverse a move and take it again.' },
-      drill: 'Pick steep moderate problems and take every reach in a backstep or a drop knee, even where it isn’t needed.',
-      fail: 'Square-on and sagging, with the reach made purely by pulling.',
-      good: 'Hip against the wall, the reaching side opening, weight through one foot.' },
+    { id: 'grip', name: 'Only as hard as it needs',
+      cue: 'Hold it, don\u2019t crush it.',
+      why: 'Most climbers pull on every hold as though it were the worst hold on the problem. It burns forearm you will want later, and on a finger that is still healing it is load you are choosing to add for nothing.',
+      unit: { kind: 'time', onMin: 2, restSec: 60, on: 'Easy traversing. On every hold, deliberately ease off until you are gripping just hard enough to stay on, then move.', reset: 'If you come off because you eased off too far, that is the drill working. Get back on and keep going.' },
+      drill: 'Easy traversing, easing off each hold until you are only just holding it.',
+      fail: 'Every hold grabbed at the same intensity, jugs included. White knuckles on a bucket.',
+      good: 'You can feel the difference between what a hold needs and what you were giving it, and your forearms last noticeably longer.' },
     { id: 'pace', name: 'One pace',
       cue: 'No freezing, no rushing.',
       why: 'Most falls on terrain you can do happen while you stand still deciding. Hesitation costs more than the move did.',
@@ -824,7 +824,7 @@ const STEEP_SKILLS = [
       good: 'You can shake out somewhere you previously could not.' },
     { id: 'swing', name: 'Generate from a straight arm',
       kind: 'power',
-      cue: 'Hips first. The elbow bends last, if at all.',
+      cue: 'Throw the hips. The arm never pulls.',
       why: 'Pulling in and then reaching costs forearm you do not have, and caps how far the move can go. Climbers who look relaxed on steep ground start the move from the hips and legs with the arms already long, and the arm only bends at the very end. It is also the only way to generate real momentum out of a rest position rather than from a lock-off.',
       unit: { kind: 'problems', restSec: 120, on: 'One steep problem on big holds. Every move initiated by swinging the hips, arms staying long; take the next hold before the arm bends.', reset: 'If you catch yourself pulling in first, reverse the move and do it again from the hips.' },
       drill: 'Steep problems on big holds, every move started from the hips with the arms long.',
@@ -872,18 +872,18 @@ function focusSlotMinutes(templateId, kind, express) {
     const ex = sessionEx(t, express).find((e) => e.focusSlot === kind);
     return ex ? ex.target || null : null;
 }
-function steepSkill(settings, ds) {
-    const a = modeAge(settings, null, ds);
+function steepSkill(settings, ds, sessions) {
+    const a = modeAge(settings, sessions, ds);
     const w = a ? a.weeks : 0;
     const i = ((w % STEEP_SKILLS.length) + STEEP_SKILLS.length) % STEEP_SKILLS.length;
-    return { ...STEEP_SKILLS[i], i, week: w + 1 };
+    return { ...STEEP_SKILLS[i], i, week: w + 1, dated: !!a };
 }
-function movementFocus(settings, ds) {
+function movementFocus(settings, ds, sessions) {
     // Rotates weekly from the day the block started, so it is one idea at a time.
-    const a = modeAge(settings, null, ds);
+    const a = modeAge(settings, sessions, ds);
     const w = a ? a.weeks : 0;
     const i = ((w % MOVEMENT_FOCUS.length) + MOVEMENT_FOCUS.length) % MOVEMENT_FOCUS.length;
-    return { ...MOVEMENT_FOCUS[i], i, week: w + 1 };
+    return { ...MOVEMENT_FOCUS[i], i, week: w + 1, dated: !!a };
 }
 /* ---------- The capacity block: six weeks of ramping volume, then a deload ----------
    Paradigm's first phase. Tendon resilience, work capacity and movement efficiency, built
@@ -908,8 +908,9 @@ function settingDaysInWeek(ds, settings, sessions, plans) {
     return n;
 }
 function capacityWeek(settings, ds, sessions, plans) {
-    const a = modeAge(settings, null, ds);
+    const a = modeAge(settings, sessions, ds);
     const w = a ? a.weeks + 1 : 1;
+    const dated = !!a;
     let i = Math.max(0, Math.min(CAPACITY_WEEKS - 1, w - 1));
     // Two setting shifts is 16-plus hours of climbing volume. It counts, so the plan's own
     // volume steps back a rung rather than stacking on top of it.
@@ -922,7 +923,7 @@ function capacityWeek(settings, ds, sessions, plans) {
         while (j > 0 && CAPACITY_RAMP[j].problems === CAPACITY_RAMP[i].problems) j--;
         if (CAPACITY_RAMP[j].problems !== CAPACITY_RAMP[i].problems) { i = j; eased = true; }
     }
-    return { ...CAPACITY_RAMP[i], n: w, of: CAPACITY_WEEKS, over: w > CAPACITY_WEEKS, deload: i === CAPACITY_WEEKS - 1, shifts, eased };
+    return { ...CAPACITY_RAMP[i], n: w, of: CAPACITY_WEEKS, over: w > CAPACITY_WEEKS, deload: i === CAPACITY_WEEKS - 1, shifts, eased, dated, since: a ? a.since : null };
 }
 const CAPACITY_RULES = [
     'Stop while there is still something left. The last few problems of a session you pushed too far are the ones that cost you the next session.',
@@ -2755,7 +2756,7 @@ function buildStatus(ctx) {
     L.push('This week: ' + weekCount(sessions, today) + ' of my ' + settings.weeklyTarget + '-session target');
     L.push('Physio rehab this week (aim ' + REHAB_TARGET.text + ' each): ' + REHAB_IDS.map((tid) => TEMPLATES[tid].name.toLowerCase() + ' ' + rehabWeekCount(sessions, tid, today)).join(', '));
     if (phaseIndex(settings.mode) >= 0 && settings.mode !== 'capacity') {
-        const bp = blockProgress(settings, today);
+        const bp = blockProgress(settings, today, sessions);
         if (bp) L.push(bp.over
             ? MODES[bp.mode].name + ' block: all ' + bp.of + ' weeks done' + (nextPhase(bp.mode) ? ', next is ' + MODES[nextPhase(bp.mode)].name.toLowerCase() : '') + '.'
             : MODES[bp.mode].name + ' block: week ' + bp.n + ' of ' + bp.of + '. ' + bp.info.builds);
@@ -2771,7 +2772,7 @@ function buildStatus(ctx) {
                 + (cw.eased ? ' Stepped back a rung because of ' + cw.shifts + ' setting shifts this week.' : ''));
     }
     if (phaseIndex(settings.mode) >= 0) {
-        const mf2 = movementFocus(settings, today), sk2 = steepSkill(settings, today);
+        const mf2 = movementFocus(settings, today, sessions), sk2 = steepSkill(settings, today, sessions);
         L.push('Movement focus this week: ' + mf2.name + ' \u2014 ' + mf2.cue);
         L.push('Steep focus this week (' + sk2.kind + '): ' + sk2.name + ' \u2014 ' + sk2.cue);
     }
@@ -3380,7 +3381,7 @@ function ActiveSession({ session, ctx, onFinish, onDiscard }) {
     // The week's focus travels with the exercise it belongs to, so it is readable mid-session.
     const drillFor = (ex) => {
         if (!ex || !ex.focusSlot) return null;
-        const item = ex.focusSlot === 'steep' ? steepSkill(settings, session.date) : movementFocus(settings, session.date);
+        const item = ex.focusSlot === 'steep' ? steepSkill(settings, session.date, sessions) : movementFocus(settings, session.date, sessions);
         return { kind: ex.focusSlot, item: item, dose: drillDose(item, ex.target) };
     };
     const doneN = session.exercises.filter((e) => e.done).length;
@@ -3743,6 +3744,7 @@ function PhaseCard({ ctx, bp }) {
             React.createElement("span", { className: "small num" }, "Week ", bp.n, " of ", bp.of)),
         React.createElement(Dots, { n: bp.n, of: bp.of }),
         React.createElement("p", { className: "small", style: { margin: '8px 0 0' } }, bp.info.builds),
+        React.createElement(BlockStart, { ctx: ctx, since: bp.since, dated: bp.dated }),
         React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the detail' : 'Where this sits'),
         open ? (React.createElement("div", { style: { marginTop: 8 } },
             React.createElement("p", { className: "small", style: { margin: 0 } },
@@ -3755,6 +3757,22 @@ function PhaseStrip({ mode }) {
     const i = phaseIndex(mode);
     return (React.createElement("div", { style: { display: 'flex', gap: 4, marginTop: 12, flexWrap: 'wrap' } }, PHASE_ORDER.map((m, j) => (
         React.createElement("span", { key: m, className: 'pill' + (j === i ? ' monitoring' : ''), style: { opacity: j < i ? 0.45 : 1, fontSize: 11 } }, MODES[m].name)))));
+}
+function BlockStart({ ctx, since, dated }) {
+    const { updateSettings, showToast, today } = ctx;
+    const [open, setOpen] = useState(false);
+    const [val, setVal] = useState(since || today);
+    if (!open) {
+        return React.createElement("button", { className: "link", style: { marginTop: 8, color: dated ? 'var(--muted)' : 'var(--rust)' }, onClick: () => setOpen(true) },
+            dated ? 'Started ' + fmtDate(since) + '. Wrong?' : 'No start date, so the week can’t advance. Set it.');
+    }
+    return (React.createElement("div", { style: { marginTop: 10 } },
+        React.createElement("div", { className: "label" }, "The day this block started"),
+        React.createElement("p", { className: "small", style: { margin: '0 0 6px' } }, "Everything weekly counts from here: the volume, the movement focus and the steep focus."),
+        React.createElement("input", { className: "field", type: "date", "aria-label": "Block start date", value: val, onChange: (e) => setVal(e.target.value) }),
+        React.createElement("div", { className: "row", style: { gap: 8, marginTop: 8 } },
+            React.createElement("button", { className: "btn primary sm", disabled: !val || val > today, onClick: () => { updateSettings({ modeSince: val }); showToast('Block dated'); setOpen(false); } }, "Save"),
+            React.createElement("button", { className: "link", style: { color: 'var(--muted)' }, onClick: () => setOpen(false) }, "Cancel"))));
 }
 function CapacityCard({ ctx, cap, focus }) {
     const [open, setOpen] = useState(false);
@@ -3781,19 +3799,30 @@ function CapacityCard({ ctx, cap, focus }) {
         cap.eased ? React.createElement("p", { className: "note", style: { margin: '10px 0 0' } },
             "You have ", cap.shifts, " setting shifts this week. That is already a lot of climbing volume, so the plan has stepped back a rung instead of stacking on top of it.") : null,
         React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the rules' : 'What the block is for'),
-        open ? React.createElement("ul", { className: "rule-list", style: { marginTop: 8 } }, CAPACITY_RULES.map((r) => React.createElement("li", { key: r }, r))) : null));
+        open ? React.createElement("ul", { className: "rule-list", style: { marginTop: 8 } }, CAPACITY_RULES.map((r) => React.createElement("li", { key: r }, r))) : null,
+        React.createElement(BlockStart, { ctx: ctx, since: cap.since, dated: cap.dated })));
 }
 function SteepCard({ ctx, skill, templateId }) {
     const slot = focusSlotMinutes(templateId, 'steep', ctx.settings.express);
     const dose = drillDose(skill, slot || 10);
     const [open, setOpen] = useState(false);
+    if (!slot) {
+        return (React.createElement("section", { className: "card", style: { '--accent': 'var(--sky)', paddingLeft: 20, paddingTop: 14, paddingBottom: 14 } },
+            React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+                React.createElement("span", { className: "small" }, "Next time you’re on steep ground"),
+                React.createElement("span", { className: "small" }, STEEP_KIND_LABEL[skill.kind] || 'Technique')),
+            React.createElement("p", { className: "small", style: { margin: '2px 0 0', color: 'var(--text)' } }, skill.name),
+            React.createElement("p", { className: "small", style: { margin: '2px 0 0' } }, "Fixes: ", skill.fail)));
+    }
     return (React.createElement("section", { className: "card", style: { '--accent': 'var(--sky)', paddingLeft: 20 } },
         React.createElement("span", { className: "tape", "aria-hidden": "true" }),
         React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
             React.createElement("h2", { className: "h2", style: { margin: 0 } }, "On steep ground"),
             React.createElement("span", { className: "small" }, STEEP_KIND_LABEL[skill.kind] || 'Technique', " · ", skill.i + 1, " of ", STEEP_SKILLS.length)),
-        React.createElement("p", { className: "sub", style: { margin: '2px 0 0', color: 'var(--text)' } }, skill.name),
-        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+        React.createElement("p", { className: "small", style: { margin: '4px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Fixes: "), skill.fail),
+        React.createElement("p", { className: "sub", style: { margin: '10px 0 0', color: 'var(--text)' } }, skill.name),
+        React.createElement("p", { className: "small", style: { margin: '2px 0 0' } },
             React.createElement("span", { style: { color: 'var(--text)' } }, "“", skill.cue, "”")),
         React.createElement("p", { className: "small num", style: { margin: '8px 0 0', color: 'var(--text)' } }, dose.line),
         React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
@@ -3809,27 +3838,38 @@ function SteepCard({ ctx, skill, templateId }) {
                 React.createElement("span", { style: { color: 'var(--text)' } }, "Going wrong: "), skill.fail),
             React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
                 React.createElement("span", { style: { color: 'var(--text)' } }, "Going right: "), skill.good),
-            React.createElement("p", { className: "small", style: { margin: '10px 0 0' } }, "Two of the block’s five sessions are on steep ground: one for the technique, one for the volume. Both open with this, before the climbing."))) : null));
+            React.createElement("p", { className: "small", style: { margin: '10px 0 0' } }, "This one is only for overhanging ground, and only on the two steep sessions. The movement focus above runs on every session, at any angle."))) : null));
 }
 function MovementCard({ ctx, focus, templateId }) {
     const slot = focusSlotMinutes(templateId, 'movement', ctx.settings.express);
     const dose = drillDose(focus, slot || 10);
     const [open, setOpen] = useState(false);
+    // Only one of these two cards is ever the full version: whichever today actually uses.
+    if (!slot) {
+        return (React.createElement("section", { className: "card", style: { '--accent': 'var(--plum)', paddingLeft: 20, paddingTop: 14, paddingBottom: 14 } },
+            React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+                React.createElement("span", { className: "small" }, "This week’s movement focus"),
+                React.createElement("span", { className: "small" }, focus.i + 1, " of ", MOVEMENT_FOCUS.length)),
+            React.createElement("p", { className: "small", style: { margin: '2px 0 0', color: 'var(--text)' } }, focus.name),
+            React.createElement("p", { className: "small", style: { margin: '2px 0 0' } }, "Carry it into today anyway. Fixes: ", focus.fail)));
+    }
     return (React.createElement("section", { className: "card", style: { '--accent': 'var(--plum)', paddingLeft: 20 } },
         React.createElement("span", { className: "tape", "aria-hidden": "true" }),
         React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
             React.createElement("h2", { className: "h2", style: { margin: 0 } }, "Moving well"),
-            React.createElement("span", { className: "small" }, "Focus ", focus.i + 1, " of ", MOVEMENT_FOCUS.length)),
-        React.createElement("p", { className: "sub", style: { margin: '2px 0 0', color: 'var(--text)' } }, focus.name),
-        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
-            React.createElement("span", { style: { color: 'var(--text)' } }, "“", focus.cue, "” ")),
+            React.createElement("span", { className: "small" }, "Movement · ", focus.i + 1, " of ", MOVEMENT_FOCUS.length)),
+        React.createElement("p", { className: "small", style: { margin: '4px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Fixes: "), focus.fail),
+        React.createElement("p", { className: "sub", style: { margin: '10px 0 0', color: 'var(--text)' } }, focus.name),
+        React.createElement("p", { className: "small", style: { margin: '2px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "“", focus.cue, "”")),
         React.createElement("p", { className: "small num", style: { margin: '8px 0 0', color: 'var(--text)' } }, dose.line),
         React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
             React.createElement("span", { style: { color: 'var(--text)' } }, "Each round: "), dose.on),
         React.createElement("p", { className: "small", style: { margin: '4px 0 0' } }, dose.reset),
         React.createElement("p", { className: "note", style: { margin: '10px 0 0' } },
-            slot ? 'That is the dose for today’s session, where this slot is ' + slot + ' minutes. Do it before the climbing, not after.'
-                 : 'Today’s session has no focus slot, so this is the usual ten-minute dose. Do it before the climbing, not after.'),
+            slot ? 'That is the dose for today’s session, where this slot is ' + slot + ' minutes. Do it before the climbing, not after — once your arms are tired you practise the sloppy version, and that is the one that sticks.'
+                 : 'Today’s session has no focus slot, so this is the usual ten-minute dose.'),
         React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the detail' : 'Why, and how to tell'),
         open ? (React.createElement("div", { style: { marginTop: 8 } },
             React.createElement("p", { className: "small", style: { margin: 0 } }, focus.why),
@@ -3837,7 +3877,7 @@ function MovementCard({ ctx, focus, templateId }) {
                 React.createElement("span", { style: { color: 'var(--text)' } }, "Going wrong: "), focus.fail),
             React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
                 React.createElement("span", { style: { color: 'var(--text)' } }, "Going right: "), focus.good),
-            React.createElement("p", { className: "small", style: { margin: '10px 0 0' } }, "All six come round again next block, on harder ground."))) : null));
+            React.createElement("p", { className: "small", style: { margin: '10px 0 0' } }, "These six work on any angle. The steep card below is the one for overhanging ground."))) : null));
 }
 function TattooCard({ ctx, tattoo }) {
     const { settings, updateSettings, showToast } = ctx;
@@ -4095,10 +4135,10 @@ function TodayView({ ctx }) {
         evWin ? React.createElement(EventCard, { ctx: ctx, win: evWin }) : null,
         !active ? React.createElement(RoughDayCard, { ctx: ctx }) : null,
         modeReview ? React.createElement(ModeReviewCard, { ctx: ctx, age: modeReview }) : null,
-        settings.mode === 'capacity' ? React.createElement(CapacityCard, { ctx: ctx, cap: capacityWeek(settings, today, sessions, plans), focus: movementFocus(settings, today) }) : null,
-        settings.mode !== 'capacity' && blockProgress(settings, today) ? React.createElement(PhaseCard, { ctx: ctx, bp: blockProgress(settings, today) }) : null,
-        phaseIndex(settings.mode) >= 0 ? React.createElement(MovementCard, { ctx: ctx, focus: movementFocus(settings, today), templateId: templateId }) : null,
-        phaseIndex(settings.mode) >= 0 ? React.createElement(SteepCard, { ctx: ctx, skill: steepSkill(settings, today), templateId: templateId }) : null,
+        settings.mode === 'capacity' ? React.createElement(CapacityCard, { ctx: ctx, cap: capacityWeek(settings, today, sessions, plans), focus: movementFocus(settings, today, sessions) }) : null,
+        settings.mode !== 'capacity' && blockProgress(settings, today, sessions) ? React.createElement(PhaseCard, { ctx: ctx, bp: blockProgress(settings, today, sessions) }) : null,
+        phaseIndex(settings.mode) >= 0 ? React.createElement(MovementCard, { ctx: ctx, focus: movementFocus(settings, today, sessions), templateId: templateId }) : null,
+        phaseIndex(settings.mode) >= 0 ? React.createElement(SteepCard, { ctx: ctx, skill: steepSkill(settings, today, sessions), templateId: templateId }) : null,
         (settings.mode === 'build' || phaseIndex(settings.mode) >= 0) && !active ? React.createElement(CrimpCard, { ctx: ctx, crimp: crimpStage(settings, today) }) : null,
         showAssessment ? React.createElement(AssessmentCard, { ctx: ctx }) : null,
         isSetting && !active ? React.createElement(SettingDayCard, { ctx: ctx }) : (React.createElement("div", null,
