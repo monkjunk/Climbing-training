@@ -466,7 +466,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
    No personal or medical details live in this code. Everything about the person using it
    (injuries, logs, check-ins, notes) is stored only on their own device. */
 const { useState, useEffect, useRef, useCallback } = React;
-const APP_VERSION = '4.1';
+const APP_VERSION = '4.3';
 const APP_BUILD = '2026-11-09';
 const NS = 'tc3:';
 const OLD_NS = 'training-companion:';
@@ -650,22 +650,22 @@ const MODES = {
     capacity: {
         name: 'Capacity base',
         desc: 'The base block: tendon resilience, work capacity and movement efficiency. A lot of climbing well under your limit, a movement focus and a steep focus each week, and nothing maximal for six weeks.',
-        templates: ['CV', 'CM', 'CT', 'CS', 'CX'],
+        templates: ['CV', 'CM', 'CT', 'CS', 'CX', 'SA'],
     },
     strength: {
         name: 'Basic strength',
         desc: 'Four weeks of load. Five to eight reps, real weight, short powerful problems. This is where the capacity you built gets turned into force.',
-        templates: ['BS1', 'BS2', 'BS3', 'CV'],
+        templates: ['BS1', 'BS2', 'BS3', 'SA', 'CV'],
     },
     maxstrength: {
         name: 'Max strength',
         desc: 'Three weeks of heavy and low-rep, with long rests. Finger work only as far up the crimp ladder as you actually are.',
-        templates: ['MS1', 'MS2', 'BS3', 'CV'],
+        templates: ['MS1', 'MS2', 'BS3', 'SA', 'CV'],
     },
     power: {
         name: 'Power and PE',
         desc: 'Four weeks turning strength into speed and staying power: dynos and deadpoints on one side, 4 × 4s and circuits on the other.',
-        templates: ['PW1', 'PE1', 'BS3', 'CV'],
+        templates: ['PW1', 'PE1', 'BS3', 'SA', 'CV'],
     },
     perform: {
         name: 'Performance',
@@ -736,36 +736,42 @@ const MOVEMENT_FOCUS = [
     { id: 'feet', name: 'Silent feet',
       cue: 'Place it. Don’t drop it.',
       why: 'A foot that lands twice is a foot you weren’t looking at. Noise is the tell.',
-      drill: '10 minutes of easy traversing with no sound from either foot. If you hear it land, climb back down and do the move again.',
+      unit: { kind: 'time', onMin: 2, restSec: 60, on: 'Traverse easy ground with no sound from either foot.', reset: 'If you hear one land, climb back down and do that move again.' },
+      drill: 'Easy traversing, no sound from either foot.',
       fail: 'Scraping, re-adjusting, or the foot skating off as you weight it.',
       good: 'Every foot arrives once, on the part of the hold you picked, and stays.' },
     { id: 'arms', name: 'Straight arms',
       cue: 'Hang off the skeleton, move from the legs.',
       why: 'Bent arms burn forearms and lock you into one position. It is the single biggest difference between climbing that looks hard and climbing that looks easy.',
+      unit: { kind: 'problems', restSec: 90, on: 'One easy problem, arms straight until the feet are set and the hips have moved. Pull only to finish the reach.', reset: 'If you catch yourself reaching with a bent arm, drop off and start the problem again.' },
       drill: 'Easy problems with a rule: arms stay straight until your feet are set and your hips have moved. Pull only to finish the reach.',
       fail: 'Reaching with the arm already bent, or pulling in before the foot is loaded.',
       good: 'The pull happens last and lasts a moment.' },
     { id: 'hips', name: 'Hips to the wall',
       cue: 'Turn in rather than pull in.',
       why: 'Getting close to the wall with your hips costs nothing. Doing it with your arms costs everything.',
+      unit: { kind: 'problems', restSec: 90, on: 'One steep moderate, every reach taken in a backstep or a drop knee, even where it is not needed.', reset: 'A reach made square-on does not count. Reverse a move and take it again.' },
       drill: 'Pick steep moderate problems and take every reach in a backstep or a drop knee, even where it isn’t needed.',
       fail: 'Square-on and sagging, with the reach made purely by pulling.',
       good: 'Hip against the wall, the reaching side opening, weight through one foot.' },
     { id: 'pace', name: 'One pace',
       cue: 'No freezing, no rushing.',
       why: 'Most falls on terrain you can do happen while you stand still deciding. Hesitation costs more than the move did.',
+      unit: { kind: 'problems', restSec: 90, on: 'One problem you know, read from the ground, climbed at an unbroken tempo.', reset: 'If you stop mid-move to think, finish it, then do the whole problem again.' },
       drill: 'Climb problems you know at a steady, unbroken rhythm, with the whole sequence read from the ground.',
       fail: 'Long pauses mid-move, or a sudden snatch after a pause.',
       good: 'The same tempo from the first move to the last, including the clipping-off shake.' },
     { id: 'eyes', name: 'Eyes early',
       cue: 'Look at the foot until it lands.',
       why: 'Eyes leave the foot to find the next hand, and the foot goes on badly. It is the usual cause of a placement you then have to fix.',
+      unit: { kind: 'time', onMin: 2, restSec: 60, on: 'Easy traversing, gaze held on each foot until it is weighted, then up for the next hand.', reset: 'If you look up early, put the foot on again properly before moving.' },
       drill: 'On easy ground, hold your gaze on each foot until it is weighted, then look up for the next hand.',
       fail: 'Looking up while the foot is still travelling.',
       good: 'You could say afterwards which edge of the hold each foot went on.' },
     { id: 'down', name: 'Down-climb everything',
       cue: 'Finish, then reverse it.',
       why: 'Down-climbing is slow, eccentric, precise, and it doubles the mileage of a session without adding intensity. It is capacity work and movement work at once.',
+      unit: { kind: 'problems', restSec: 90, on: 'One problem up, then the same problem reversed to the ground.', reset: 'If you cannot reverse it, it was too hard. Pick an easier one.' },
       drill: 'Reverse every problem you climb today rather than dropping off. If you can’t reverse it, it was too hard for this session.',
       fail: 'Jumping off the top because reversing felt like a chore.',
       good: 'Down is as controlled as up, and the forearms are the same at the end as the start.' },
@@ -774,11 +780,13 @@ const MOVEMENT_FOCUS = [
    Overhang punishes two things at once, and they are not the same thing. Technique is
    what you do with your feet and hips; tension is whether the body stays rigid while an
    arm goes somewhere. Both rotate weekly alongside the movement focus. */
+const STEEP_KIND_LABEL = { tension: 'Tension', technique: 'Technique', power: 'Power' };
 const STEEP_SKILLS = [
     { id: 'reach', name: 'Feet on through the reach',
       kind: 'tension',
       cue: 'The hand goes. Nothing else moves.',
       why: 'The moment one arm leaves, the tension holding your feet on drops, and they cut. On steep ground that is the single most expensive thing that happens to you, and it is trainable.',
+      unit: { kind: 'problems', restSec: 120, on: 'One steep moderate. Take every reach slowly and hold the reaching hand in the air for two seconds before you take the hold.', reset: 'If the feet go in those two seconds, come down and do the problem again.' },
       drill: 'Steep moderates. Take every reach slowly and hold the reaching hand in the air for two seconds before you take the hold. If the feet go in that two seconds, reset and do it again.',
       fail: 'Feet swing the instant the opposite hand leaves the wall.',
       good: 'You arrive at the next hold with both feet exactly where you left them.' },
@@ -786,6 +794,7 @@ const STEEP_SKILLS = [
       kind: 'technique',
       cue: 'Lock the ankle, not the heel.',
       why: 'A heel on its own rotates off. A heel with the toe jammed against something above it is the strongest foot position in climbing: it works in both directions and holds with no grip at all.',
+      unit: { kind: 'problems', restSec: 120, on: 'One steep problem you know, climbed using every heel-toe you can find in it. Set each one, then take a hand off for a moment.', reset: 'If it rotates off, reset the foot and try the cam again before moving on.' },
       drill: 'Find the heel-toes on steep problems you already know. Set one, then take both hands off for a moment. If you stay on, it is in.',
       fail: 'Heel placed, toe floating, so it peels the moment you move.',
       good: 'You can let go of a hand and nothing moves.' },
@@ -793,13 +802,15 @@ const STEEP_SKILLS = [
       kind: 'tension',
       cue: 'Pull your toes to your shin.',
       why: 'Most toe hooks are a foot resting over a hold. A real one is an active contraction up the front of the shin, and it is the difference between a hook that survives a reach and one that opens.',
-      drill: 'Hook a hold on steep ground, pull the toes hard toward your shin, then reach with the opposite hand and hold the reach. Four sets a side.',
+      unit: { kind: 'sets', sets: 4, holdSec: 15, restSec: 90, side: true, on: 'Hook a hold on steep ground, pull the toes hard to the shin, then reach with the opposite hand and hold the reach.', reset: 'The set ends when the hook opens. Note how long you got.' },
+      drill: 'Hook, pull the toes to the shin, then reach with the opposite hand and hold it.',
       fail: 'The hook opens as the opposite arm starts working. That is the one you have been losing problems to.',
       good: 'You feel the front of the shin, not the top of the foot, and the hook holds through the reach.' },
     { id: 'dropknee', name: 'Drop knee and backstep',
       kind: 'technique',
       cue: 'Turn in. Don’t pull in.',
       why: 'On overhang, getting your chest near the wall with your arms costs forearm you do not have. Turning the hip in costs nothing and puts the reach within range.',
+      unit: { kind: 'problems', restSec: 120, on: 'One steep moderate with every reach taken from a backstep or a drop knee.', reset: 'A reach made square-on does not count. Reverse it and take it again.' },
       drill: 'Steep moderates with a rule: every reach happens from a backstep or a drop knee, even where the problem does not ask for it.',
       fail: 'Square on, hips sagging away, the reach made purely by pulling.',
       good: 'The hip is against the wall and the reaching arm is nearly straight when it arrives.' },
@@ -807,17 +818,60 @@ const STEEP_SKILLS = [
       kind: 'technique',
       cue: 'Two feet pushing against each other beats one foot pushing on nothing.',
       why: 'Opposition turns steep ground into something you can stand on. A knee bar is a rest; a bicycle is a hand you did not have to use.',
+      unit: { kind: 'problems', restSec: 120, on: 'One steep problem, hunting for an opposition on every move: a bicycle, a knee bar, a heel pulling against a toe.', reset: 'If you campus a move that had one, come down and find it.' },
       drill: 'Pick one steep problem and find an opposition for every move, even bad ones. Most go unnoticed because nobody looks for them.',
       fail: 'Walking past the obvious knee bar and campusing the move instead.',
       good: 'You can shake out somewhere you previously could not.' },
+    { id: 'swing', name: 'Generate from a straight arm',
+      kind: 'power',
+      cue: 'Hips first. The elbow bends last, if at all.',
+      why: 'Pulling in and then reaching costs forearm you do not have, and caps how far the move can go. Climbers who look relaxed on steep ground start the move from the hips and legs with the arms already long, and the arm only bends at the very end. It is also the only way to generate real momentum out of a rest position rather than from a lock-off.',
+      unit: { kind: 'problems', restSec: 120, on: 'One steep problem on big holds. Every move initiated by swinging the hips, arms staying long; take the next hold before the arm bends.', reset: 'If you catch yourself pulling in first, reverse the move and do it again from the hips.' },
+      drill: 'Steep problems on big holds, every move started from the hips with the arms long.',
+      fail: 'The elbow bends before the hips move. The giveaway is that the move feels like a pull-up.',
+      good: 'The arm is still nearly straight when your hand arrives, and you could do the move again straight away.' },
     { id: 'trunk', name: 'Tension from the trunk',
       kind: 'tension',
       cue: 'Ribs down, hips under you, one rigid piece.',
       why: 'Tension is not arm strength. It is whether your trunk keeps your hips and feet in one relationship while the limbs move. A soft middle means every foot placement is negotiable.',
+      unit: { kind: 'time', onMin: 2, restSec: 90, on: 'Steep traversing with the ribs deliberately pulled down and the pelvis slightly tucked.', reset: 'When the lower back starts arching, that round is done.' },
       drill: 'Steep traversing with the ribs deliberately pulled down and the pelvis slightly tucked. Notice how much less the feet want to swing.',
       fail: 'Lower back arched, belly sagging toward the floor, feet drifting.',
       good: 'The body moves as one piece and the feet stay where you put them.' },
 ];
+/* One prescription, derived from the minutes the session actually gives the slot, so the
+   card and the exercise can never disagree about how much to do. */
+function drillDose(item, slotMin) {
+    const u = item && item.unit;
+    const mins = Math.max(5, slotMin || 10);
+    if (!u) return { line: mins + ' minutes.', rounds: null, slotMin: mins };
+    if (u.kind === 'sets') {
+        const per = u.holdSec + u.restSec;
+        const sets = Math.max(3, Math.min(6, Math.floor((mins * 60) / (per * (u.side ? 2 : 1)))));
+        return { kind: 'sets', slotMin: mins, rounds: sets, holdSec: u.holdSec, restSec: u.restSec, side: u.side,
+            line: sets + ' sets' + (u.side ? ' a side' : '') + ', about ' + u.holdSec + ' seconds each, ' + fmtRest(u.restSec) + ' between.',
+            on: u.on, reset: u.reset };
+    }
+    if (u.kind === 'problems') {
+        const per = 2 + u.restSec / 60; // a moderate problem plus the rest after it
+        const n = Math.max(3, Math.round(mins / per));
+        return { kind: 'problems', slotMin: mins, rounds: n, restSec: u.restSec,
+            line: n + ' problems, ' + fmtRest(u.restSec) + ' between them.', on: u.on, reset: u.reset };
+    }
+    const per = u.onMin + u.restSec / 60;
+    const n = Math.max(2, Math.floor(mins / per));
+    return { kind: 'time', slotMin: mins, rounds: n, onMin: u.onMin, restSec: u.restSec,
+        line: n + ' rounds: ' + u.onMin + ' minute' + (u.onMin === 1 ? '' : 's') + ' on the wall, ' + fmtRest(u.restSec) + ' off.',
+        on: u.on, reset: u.reset };
+}
+/* How many minutes today's session gives the slot. If today has no slot for it, the usual
+   ten, and the card says so. */
+function focusSlotMinutes(templateId, kind, express) {
+    const t = TEMPLATES[templateId];
+    if (!t) return null;
+    const ex = sessionEx(t, express).find((e) => e.focusSlot === kind);
+    return ex ? ex.target || null : null;
+}
 function steepSkill(settings, ds) {
     const a = modeAge(settings, null, ds);
     const w = a ? a.weeks : 0;
@@ -1010,7 +1064,7 @@ const TEMPLATES = {
         ex: [
             { id: 'a-warm', n: 'Warm-up', type: 'check', how: '5 min easy bike or brisk walk, then 10 scap settings, 15 band external rotations per arm and 10 leg swings per side.' },
             { id: 'a-goblet', rest: 120, pat: 'legs', n: 'Goblet squat', type: 'weight', sets: 3, lo: 8, hi: 12, rir: 2, startKg: 20, how: 'Hold the kettlebell by the horns against your chest with open palms, so your fingers aren’t gripping. Sit down between your heels to full depth, 3 seconds down, then drive up.' },
-            { id: 'a-pushup', rest: 120, pat: 'push', n: 'Push-up', type: 'reps', sets: 3, lo: 8, hi: 15, harder: 'raise your feet on a bench', how: 'Palms flat, fingers spread. Body in one straight line, chest to the floor.' },
+            { id: 'a-pushup', rest: 60, pat: 'push', n: 'Push-up', type: 'reps', sets: 3, lo: 10, hi: 15, harder: 'raise your feet on a bench', how: 'Palms flat, fingers spread. Body in one straight line, chest to the floor.' },
             { id: 'a-bss', rest: 120, pat: 'legs', n: 'Bulgarian split squat', type: 'weight', sets: 3, lo: 8, hi: 10, rir: 2, startKg: 8, perHand: true, side: true, how: 'Rear foot on a bench. Dumbbells at your sides in lifting straps, or one held at your chest. Lower until your front thigh is close to parallel.' },
             { id: 'a-ohp', rest: 120, pat: 'push', n: 'Dumbbell overhead press', type: 'weight', sets: 3, lo: 8, hi: 12, rir: 2, startKg: 8, perHand: true, how: 'Light grip, ribs down, press straight overhead. Stop if the injured finger complains.' },
             { id: 'a-dips', rest: 120, pat: 'push', n: 'Dips', type: 'reps', sets: 3, lo: 6, hi: 12, harder: 'add a pause at the bottom, then weight', how: 'Palms on the bars, all the way down under control. Use a bench if bar dips are too hard for now.' },
@@ -1025,14 +1079,14 @@ const TEMPLATES = {
         ex: [
             { id: 'b-warm', n: 'Warm-up', type: 'check', how: '5 min easy bike or brisk walk, then 15 band pull-aparts, 8 scap pull-ups in straps and 10 bodyweight hip hinges.' },
             { id: 'b-rdl', rest: 120, pat: 'hinge', n: 'Single-leg Romanian deadlift', type: 'weight', sets: 3, lo: 8, hi: 10, rir: 2, startKg: 12, side: true, how: 'Weight in the opposite hand, in a lifting strap. Hinge back with a flat back, 3 seconds down.' },
-            { id: 'b-toehook', rest: 60, pat: 'core', n: 'Toe hook hold', type: 'hold', sets: 5, lo: 10, hi: 20, side: true, how: 'Hook a jug or volume at hip height and hold, with open hands on big holds or no hands. At stage 2, add a slow reach with the opposite arm while holding. Stages are in More, under Grip and toe hooks.' },
+            { id: 'b-toehook', rest: 60, pat: 'core', n: 'Toe hook hold', type: 'hold', sets: 4, lo: 15, hi: 20, side: true, how: 'Hook a jug or volume at hip height and hold, with open hands on big holds or no hands. At stage 2, add a slow reach with the opposite arm while holding. Stages are in More, under Grip and toe hooks.' },
             { id: 'b-pullup', rest: 120, pat: 'pull', n: 'Strap pull-up', type: 'reps', sets: 4, lo: 5, hi: 8, harder: 'add 2.5 kg, held between your feet', how: 'Lifting straps or wrist hooks on the bar, fingers relaxed so the straps hold your weight. Full hang to chin over the bar.', tip: 'If you feel the injured finger working, stop and check with your physio first.' },
             { id: 'b-hamcurl', rest: 120, pat: 'hinge', n: 'Hamstring curl', type: 'weight', sets: 3, lo: 10, hi: 15, rir: 2, startKg: 20, how: 'Use the machine if your gym has one, starting near 20 kg. Otherwise lie face down with an ankle weight. Slow on the way down. Stronger hamstrings mean stronger heel hooks.' },
             { id: 'b-lockoff', rest: 120, pat: 'pull', n: 'Strap lock-off hold', type: 'hold', sets: 3, lo: 8, hi: 12, side: true, how: 'Pull up with both arms in straps, then hold at 90° on one arm while the other hand rests lightly on your wrist.' },
-            { id: 'b-deadbug', rest: 60, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 8, hi: 12, side: true, harder: 'add a 2 second pause at full reach', how: 'On your back, reach one arm and the opposite leg long while rotating toward the working side.' },
+            { id: 'b-deadbug', rest: 60, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, harder: 'add a 2 second pause at full reach', how: 'On your back, reach one arm and the opposite leg long while rotating toward the working side.' },
             { id: 'b-row', rest: 120, pat: 'pull', n: 'One-arm dumbbell row', type: 'weight', sets: 3, lo: 8, hi: 12, rir: 2, startKg: 16, side: true, how: 'Knee and hand on a bench, dumbbell in a lifting strap. Pull to your hip and squeeze your shoulder blade back.' },
             { id: 'b-lsit', rest: 60, pat: 'core', n: 'Tuck L-sit', type: 'hold', sets: 3, lo: 10, hi: 20, how: 'Palms flat on the floor or on two blocks, not gripping handles. Press down, lift your hips and tuck your knees.' },
-            { id: 'b-backext', rest: 120, pat: 'hinge', n: 'Back extension', type: 'weight', sets: 3, lo: 10, hi: 15, rir: 2, startKg: 0, bwOk: true, how: 'Face down on the floor or a back-extension bench. Squeeze your glutes and lift your chest to neutral, not into an arch. Bodyweight first; once 3 × 15 is easy, hug a 5 kg plate to your chest.' },
+            { id: 'b-backext', rest: 90, pat: 'hinge', n: 'Back extension', type: 'weight', sets: 3, lo: 10, hi: 15, rir: 2, startKg: 0, bwOk: true, how: 'Face down on the floor or a back-extension bench. Squeeze your glutes and lift your chest to neutral, not into an arch. Bodyweight first; once 3 × 15 is easy, hug a 5 kg plate to your chest.' },
             { id: 'b-dorsi', rest: 60, pat: 'legs', n: 'Banded dorsiflexion', type: 'reps', sets: 3, lo: 15, hi: 20, side: true, harder: 'stand further from the anchor, or use a heavier band', how: 'Sit with your leg straight, a band looped round your forefoot and anchored in front of you. Pull your toes and the top of your foot up toward your shin against the band, hold a second at the top, then lower slowly. This is the muscle that actually does the hooking, and it is the one thing the plan was missing for toe hooks.' },
         ],
     },
@@ -1040,7 +1094,7 @@ const TEMPLATES = {
         id: 'C', name: 'Session C', focus: 'Conditioning and mobility', color: 'var(--blue)', mins: 45,
         express: ['c-intervals', 'c-mobility'], expressMins: 25,
         ex: [
-            { id: 'c-intervals', pat: 'cardio', n: 'Intervals', type: 'time', target: 22, how: 'Bike, run or incline walk. Skip the rower, it’s a grip exercise. 10–12 rounds of 1 minute hard and 1 minute easy. You should be breathing hard by round three. Every other week, swap for 40 minutes steady.' },
+            { id: 'c-intervals', pat: 'cardio', n: 'Intervals', type: 'time', target: 22, how: 'Bike, run or incline walk. Skip the rower, it’s a grip exercise. 10–12 rounds of 1 minute hard and 1 minute easy. You should be breathing hard by round three. Every other week, swap the intervals for 40 minutes steady instead — that week this session runs longer.' },
             { id: 'c-mobility', pat: 'mobility', n: 'Hip mobility circuit', type: 'check', how: 'Cossack squat holds, 3 × 10–15 s per side.\n90/90 hip switches, 3 × 8.\nActive high-step holds, 3 × 8 s per leg.\nHip flexor stretch, 2 × 45 s per side.\nBand clamshells, 3 × 15 per side.' },
             { id: 'c-movement', pat: 'skill', n: 'Movement drills', type: 'check', how: 'Routine A or B from More, under Movement drills, where each one has an animation showing which way it goes. The crawls travel: 10 m a rep forward, 8 m backward for the bear crawl, and 8 m each way for the crab walk. Shuttle 5 m out and back if you haven\u2019t the floor space. Only the bird dog is done on the spot. Crawls use flat hands with fingers spread, so your fingers stay unloaded.' },
             { id: 'c-visual', pat: 'skill', n: 'Visualization', type: 'check', how: '5 minutes. Rehearse one project or comp problem in detail: each hold, your body position and your breathing on the crux.' },
@@ -1065,10 +1119,10 @@ const TEMPLATES = {
         id: 'CORE', needsGym: true, pairs: [['k-deadbug', 'k-backext']], main: 'core', name: 'Core', focus: 'Trunk strength, anti-rotation and back', color: 'var(--plum)', mins: 30,
         express: ['k-deadbug', 'k-wheel', 'k-backext'], expressMins: 15,
         ex: [
-            { id: 'k-deadbug', rest: 60, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 8, hi: 12, side: true, harder: 'add a 2 second pause at full reach', how: 'On your back, reach one arm and the opposite leg long while rotating toward the working side.' },
-            { id: 'k-backext', rest: 60, pat: 'hinge', n: 'Back extension', type: 'weight', sets: 3, lo: 10, hi: 15, rir: 2, startKg: 0, bwOk: true, how: 'Face down on the floor or a back-extension bench. Squeeze your glutes and lift your chest to neutral, not into an arch. Bodyweight first; once 3 × 15 is easy, hug a 5 kg plate to your chest.' },
+            { id: 'k-deadbug', rest: 60, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, harder: 'add a 2 second pause at full reach', how: 'On your back, reach one arm and the opposite leg long while rotating toward the working side.' },
+            { id: 'k-backext', rest: 90, pat: 'hinge', n: 'Back extension', type: 'weight', sets: 3, lo: 10, hi: 15, rir: 2, startKg: 0, bwOk: true, how: 'Face down on the floor or a back-extension bench. Squeeze your glutes and lift your chest to neutral, not into an arch. Bodyweight first; once 3 × 15 is easy, hug a 5 kg plate to your chest.' },
             { id: 'k-wheel', rest: 60, pat: 'core', n: 'Ab wheel rollout', type: 'reps', sets: 3, lo: 8, hi: 12, harder: 'roll further, then try from standing', how: 'From your knees, roll out as far as you can without your lower back sagging, then pull back with your abs.' },
-            { id: 'k-reach', rest: 60, pat: 'core', n: 'Side plank reach-through', type: 'reps', sets: 3, lo: 8, hi: 10, side: true, harder: 'raise your top leg while you do it', how: 'Side plank on your forearm. Thread your top arm under your body, then rotate it open toward the ceiling. Hips stay high the whole time.' },
+            { id: 'k-reach', rest: 60, pat: 'core', n: 'Side plank reach-through', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, harder: 'raise your top leg while you do it', how: 'Side plank on your forearm. Thread your top arm under your body, then rotate it open toward the ceiling. Hips stay high the whole time.' },
             { id: 'k-cph', rest: 60, pat: 'core', n: 'Copenhagen plank', type: 'hold', sets: 3, lo: 20, hi: 30, side: true, how: 'Side plank with your top leg on a bench and your bottom leg lifted. Works the inner thigh and core with no grip at all.' },
             { id: 'k-lsit', rest: 60, pat: 'core', n: 'Tuck L-sit', type: 'hold', sets: 3, lo: 10, hi: 20, how: 'Palms flat on the floor or on two blocks, not gripping handles. Press down, lift your hips and tuck your knees.' },
         ],
@@ -1135,15 +1189,15 @@ const TEMPLATES = {
         ],
     },
     TS: {
-        id: 'TS', name: 'Gentle strength', focus: 'Legs and core, with your arms doing nothing', color: 'var(--sage)', mins: 35, noStraps: true,
+        id: 'TS', pairs: [['ts-squat', 'ts-deadbug'], ['ts-split', 'ts-hollow'], ['ts-bridge', 'ts-toecurl']], name: 'Gentle strength', focus: 'Legs and core, with your arms doing nothing', color: 'var(--sage)', mins: 40, noStraps: true,
         note: 'Every one of these works with empty hands and your forearms off the floor. Cool room, long rests, stop well short. Maintenance, not training.',
         ex: [
             { id: 'ts-warm', n: 'Warm-up', type: 'check', how: '5 minutes of easy walking, then 10 leg swings per side and 10 bodyweight hip hinges.' },
-            { id: 'ts-squat', rest: 90, pat: 'legs', n: 'Bodyweight squat', type: 'reps', sets: 3, lo: 12, hi: 15, how: 'Nothing in your hands, arms out in front as a counterweight. Full depth, 3 seconds down, pause at the bottom. Slowed down like that, bodyweight is plenty for two weeks.' },
-            { id: 'ts-split', rest: 90, pat: 'legs', n: 'Split squat, bodyweight', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Rear foot on the floor rather than a bench, so you don’t need a hand for balance. Hands on your hips, controlled.' },
-            { id: 'ts-bridge', rest: 90, pat: 'hinge', n: 'Single-leg glute bridge', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'On your back, one foot planted, the other knee hugged toward your chest. Drive through the heel and squeeze at the top. Arms resting palms up, so no forearm is pressed into the mat.' },
+            { id: 'ts-squat', rest: 60, pat: 'legs', n: 'Bodyweight squat', type: 'reps', sets: 3, lo: 12, hi: 15, how: 'Nothing in your hands, arms out in front as a counterweight. Full depth, 3 seconds down, pause at the bottom. Slowed down like that, bodyweight is plenty for two weeks.' },
             { id: 'ts-deadbug', rest: 60, pat: 'core', n: 'Dead bug, arms up', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'On your back with both arms pointing straight at the ceiling the whole time, so nothing touches the floor. Lower one leg at a time, lower back flat.' },
+            { id: 'ts-split', rest: 90, pat: 'legs', n: 'Split squat, bodyweight', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Rear foot on the floor rather than a bench, so you don’t need a hand for balance. Hands on your hips, controlled.' },
             { id: 'ts-hollow', rest: 60, pat: 'core', n: 'Hollow hold', type: 'hold', sets: 3, lo: 20, hi: 30, how: 'On your back, arms overhead and clear of the floor, legs straight and low, lower back pressed down. The core work you normally get from planks, without a forearm on the ground.' },
+            { id: 'ts-bridge', rest: 60, pat: 'hinge', n: 'Single-leg glute bridge', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'On your back, one foot planted, the other knee hugged toward your chest. Drive through the heel and squeeze at the top. Arms resting palms up, so no forearm is pressed into the mat.' },
             { id: 'ts-toecurl', rest: 60, pat: 'legs', n: 'Seated toe curl hold', type: 'hold', sets: 3, lo: 10, hi: 15, side: true, how: 'Foot flat, curl your toes down hard into a towel and hold.' },
         ],
     },
@@ -1152,7 +1206,7 @@ const TEMPLATES = {
         note: 'From day 11, once the skin has closed over. Sweat is fine now, so rinse gently afterwards. Your hands stay empty until the piece has stopped flaking.',
         ex: [
             { id: 'tc-intervals', pat: 'cardio', n: 'Intervals', type: 'time', target: 22, how: 'Bike or incline walk, hands resting rather than gripping. No rower, it’s a grip exercise. 8–10 rounds of 1 minute hard and 1 minute easy, building back up rather than starting where you left off.' },
-            { id: 'tc-stepup', rest: 90, pat: 'legs', n: 'Step-up', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Knee-height box, no weight, no hand on anything. Drive through the top foot and lower slowly.' },
+            { id: 'tc-stepup', rest: 60, pat: 'legs', n: 'Step-up', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Knee-height box, no weight, no hand on anything. Drive through the top foot and lower slowly.' },
             { id: 'tc-rdl', rest: 90, pat: 'hinge', n: 'Single-leg RDL, bodyweight', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Hands on your hips. Hinge back with a flat back until you feel the hamstring, 3 seconds down. The balance is the point.' },
             { id: 'tc-hollow', rest: 60, pat: 'core', n: 'Hollow rock', type: 'reps', sets: 3, lo: 12, hi: 15, how: 'From the hollow hold position, arms overhead and off the floor, rocking from your shoulders rather than your hips.' },
             { id: 'tc-mobility', pat: 'mobility', n: 'Hip mobility circuit', type: 'check', how: 'Cossack squat holds, 90/90 hip switches with your hands on your knees, active high-step holds and the kneeling hip flexor stretch.' },
@@ -1169,7 +1223,7 @@ const TEMPLATES = {
         note: 'Nothing here needs more than a floor. It holds on to what you have while you\u2019re away; it isn\u2019t meant to build anything.',
         ex: [
             { id: 'h-warm', n: 'Warm-up', type: 'check', how: '3 minutes of easy movement, 10 leg swings per side, 10 arm circles each way.' },
-            { id: 'h-squat', rest: 60, pat: 'legs', n: 'Bodyweight squat', type: 'reps', sets: 3, lo: 15, hi: 20, how: 'Three seconds down, pause at the bottom, stand up smoothly. Slowed down like that, bodyweight is enough.' },
+            { id: 'h-squat', rest: 60, pat: 'legs', n: 'Bodyweight squat', type: 'reps', sets: 3, lo: 12, hi: 15, how: 'Three seconds down, pause at the bottom, stand up smoothly. Slowed down like that, bodyweight is enough.' },
             { id: 'h-split', rest: 60, pat: 'legs', n: 'Split squat', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, harder: 'rear foot up on the bed', how: 'Rear foot on the floor, hands on your hips, controlled. Put the rear foot on the bed to make it harder.' },
             { id: 'h-pushup', rest: 60, pat: 'push', n: 'Push-up', type: 'reps', sets: 3, lo: 10, hi: 15, harder: 'feet up on the bed or a chair', how: 'Palms flat, body in one line, chest to the floor.' },
             { id: 'h-bridge', rest: 60, pat: 'hinge', n: 'Single-leg glute bridge', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'One foot planted, the other knee to your chest. Drive through the heel and squeeze at the top.' },
@@ -1182,7 +1236,7 @@ const TEMPLATES = {
         note: 'The backbone of the block. Easy enough that you can think about how you are moving, repeated often enough that your tendons notice.',
         ex: [
             { id: 'cv-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, 10 tendon glides, then 10 minutes of climbing from jugs upward.' },
-            { id: 'cv-focus', pat: 'skill', n: 'This week’s movement focus', type: 'time', target: 10, how: 'The focus card on Today has this week’s one, with the drill and what counts as doing it well. Ten minutes on easy ground, before the volume, while you are fresh enough for it to stick.' },
+            { id: 'cv-focus', focusSlot: 'movement', pat: 'skill', n: 'This week’s movement focus', type: 'time', target: 10, how: 'This week’s focus, with the exact dose, is right here — open this exercise and it is below. On easy ground, before the volume, while you are fresh enough for it to stick.' },
             { id: 'cv-volume', pat: ['grip', 'pull'], n: 'Volume', type: 'time', target: 35,
               how: 'Problems three to four grades below your limit, open hand throughout, RPE 6. The Today card gives this week’s number. Flash or two goes maximum: anything that takes more is the wrong problem for this session.\nCarry the week’s focus into every one of them. That is the whole point of doing it this way round.',
               tip: 'Stop while you could still do a few more. The block is six weeks long and nothing is won today.' },
@@ -1195,7 +1249,7 @@ const TEMPLATES = {
         note: 'No hard climbing today, on purpose. Fatigue blunts the thing this session is trying to change.',
         ex: [
             { id: 'cm-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, then easy jugs until you are moving freely.' },
-            { id: 'cm-focus', pat: 'skill', n: 'The week’s focus, properly', type: 'time', target: 20, how: 'The drill from the focus card on Today, for twenty minutes, on terrain easy enough that the only thing you can fail at is the drill itself.' },
+            { id: 'cm-focus', focusSlot: 'movement', pat: 'skill', n: 'The week’s focus, properly', type: 'time', target: 20, how: 'The same focus as the rest of the week, with twice the time on it. Open this exercise for the dose. Terrain easy enough that the only thing you can fail at is the drill itself.' },
             { id: 'cm-drills', pat: 'skill', n: 'Movement drills', type: 'check', how: 'Routine A or B from More, under Movement drills, with the animations. Four-limbed coordination on the floor, where nothing is loading your fingers.' },
             { id: 'cm-apply', pat: ['skill', 'grip'], n: 'Apply it', type: 'time', target: 15, how: 'Easy problems, the focus held throughout. If the focus slips, the problem was too hard for today.' },
             { id: 'cm-review', pat: 'skill', n: 'Write one line', type: 'check', how: 'In the session notes: what was better, and what you still could not hold on to. The notes are what makes the next round of this focus worth anything.' },
@@ -1210,26 +1264,25 @@ const TEMPLATES = {
               how: 'Your physio’s protocol on the portable edge, open hand, the prescribed load, 10 seconds on and 3 seconds off. Pain-free is the whole criterion.',
               tip: 'Load guide: as close as you can to 50% of that finger’s previous figure, building toward 80% of the same finger on your good hand. If your physio gave you a load, use theirs. A force gauge earns its place here: not for testing yourself, but for holding the prescribed load exactly instead of guessing at how heavy a bag is.' },
             { id: 'ct-row', rest: 45, pat: 'pull', n: 'Row', type: 'reps', sets: 3, lo: 12, hi: 15, how: 'Strap or dumbbell, a load you could do five more with. Capacity work lives at the easy end.' },
-            { id: 'ct-pushup', rest: 45, pat: 'push', n: 'Push-up', type: 'reps', sets: 3, lo: 12, hi: 20, how: 'Elbows in, ribs down. Add a slow lower rather than weight.' },
-            { id: 'ct-stepup', rest: 45, pat: 'legs', n: 'Step-up', type: 'reps', sets: 3, lo: 12, hi: 15, side: true, how: 'Knee-height box, no bounce out of the bottom, step down under control.' },
-            { id: 'ct-deadbug', rest: 45, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'On your back, opposite arm and leg long, rotating toward the working side. Low back stays flat.' },
+            { id: 'ct-pushup', rest: 60, pat: 'push', n: 'Push-up', type: 'reps', sets: 3, lo: 10, hi: 15, how: 'Elbows in, ribs down. Add a slow lower rather than weight.' },
+            { id: 'ct-stepup', rest: 60, pat: 'legs', n: 'Step-up', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Knee-height box, no bounce out of the bottom, step down under control.' },
+            { id: 'ct-deadbug', rest: 60, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'On your back, opposite arm and leg long, rotating toward the working side. Low back stays flat.' },
             { id: 'ct-shoulder', pat: 'shoulder', n: 'Shoulder rehab', type: 'check', how: 'Your physio’s set, at the loads you are on. It is in Rehab on Today if you would rather tick it off there.' },
         ],
     },
     CS: {
-        id: 'CS', noStraps: true, main: 'core', name: 'Steep volume', focus: 'Body tension on overhanging ground', color: 'var(--ochre)', mins: 55,
+        id: 'CS', noStraps: true, pairs: [['cs-toehook', 'cs-dorsi']], main: 'core', name: 'Steep volume', focus: 'Body tension on overhanging ground', color: 'var(--ochre)', mins: 60,
         express: ['cs-warm', 'cs-repeats', 'cs-toehook'], expressMins: 32,
         note: 'Your weakest link, trained the way capacity trains anything: a lot of it, none of it maximal.',
         ex: [
             { id: 'cs-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, then easy climbing building onto gentle overhang.' },
-            { id: 'cs-focus', pat: 'skill', n: 'This week’s steep skill', type: 'time', target: 10, how: 'The steep card on Today has this week’s one, with the drill and what counts as doing it well. Ten minutes before the volume, while you can still hold the shape.' },
+            { id: 'cs-focus', focusSlot: 'steep', pat: 'skill', n: 'This week’s steep skill', type: 'time', target: 10, how: 'This week’s steep skill, with the exact dose, is below. Before the volume, while you can still hold the shape.' },
             { id: 'cs-repeats', pat: ['grip', 'core'], n: 'Steep repeats', type: 'time', target: 28,
               how: 'Pick four or five moderate problems on steep ground and climb each one three times, resting two minutes between repeats. Same sequence, better each time.\nFeet stay on. If you cut loose, the repeat does not count and you do it again: this session is about the tension that stops you cutting loose.' },
             { id: 'cs-cutloose', pat: 'core', n: 'Count the cuts', type: 'check', how: 'Keep a rough count of how many times your feet cut today, and put it in the session notes. It is the one number that tells you whether this block is working, and it should fall week on week.' },
             { id: 'cs-toehook', rest: 60, pat: 'core', n: 'Toe hook hold', type: 'hold', sets: 4, lo: 15, hi: 20, side: true,
               how: 'Hook a hold on steep ground, pull your toes toward your shin, then hold it while reaching with the opposite hand. The reach is the point: your hook opens when the other arm works, and this is where that gets fixed.' },
             { id: 'cs-dorsi', rest: 60, pat: 'legs', n: 'Banded dorsiflexion', type: 'reps', sets: 3, lo: 15, hi: 20, side: true, how: 'Band around the forefoot, pull your foot up toward your shin against it. This is the muscle that actually does the hooking.' },
-            { id: 'cs-sideplank', rest: 45, pat: 'core', n: 'Side plank reach-through', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'From a side plank, thread the top arm under your body and back out. Hips stay up.' },
         ],
     },
     CX: {
@@ -1238,7 +1291,7 @@ const TEMPLATES = {
         note: 'Easy enough that technique is the only thing being tested. If you are pulling hard, you have picked problems that are too difficult for what this session is doing.',
         ex: [
             { id: 'cx-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, 10 scap settings, 15 band external rotations per arm, then easy climbing building gradually onto overhang.' },
-            { id: 'cx-skill', pat: 'skill', n: 'This week’s steep skill', type: 'time', target: 20, how: 'The drill from the steep card on Today, for twenty minutes, on steep ground that is easy for you. The skill is the difficulty; the climbing should not be.' },
+            { id: 'cx-skill', focusSlot: 'steep', pat: 'skill', n: 'This week’s steep skill', type: 'time', target: 20, how: 'The same steep skill, with twice the time on it. Open this exercise for the dose. Steep ground that is easy for you — the skill is the difficulty, the climbing should not be.' },
             { id: 'cx-hunt', pat: 'skill', n: 'Hunt for feet', type: 'time', target: 12,
               how: 'Take one steep problem you can already do and climb it three ways, using different feet each time. Heel where you used toe, backstep where you went square, find the knee bar you have been walking past.',
               tip: 'The point is not that the new way is better. It is that you stop seeing one sequence and start seeing options.' },
@@ -1267,9 +1320,9 @@ const TEMPLATES = {
             { id: 'bs2-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, hip openers, 10 dead bugs, 10 glute bridges.' },
             { id: 'bs2-lever', rest: 90, pat: 'core', n: 'Front lever progression', type: 'hold', sets: 5, lo: 8, hi: 12, how: 'Tuck, advanced tuck, one leg out, full. Pick the hardest position you can hold with a flat back, and move on only when 5 × 12 seconds is comfortable.', tip: 'A rounded back means the position is too hard. Drop back a step; it is not a lesser exercise.' },
             { id: 'bs2-hinge', rest: 120, pat: 'hinge', n: 'Romanian deadlift', type: 'weight', sets: 3, lo: 6, hi: 8, how: 'Hinge at the hip, soft knees, back flat, bar close. Stop where your hamstrings stop you, not where the floor is.' },
-            { id: 'bs2-rot', rest: 90, pat: 'core', n: 'Pallof press', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Band or cable at chest height, press out and resist the rotation. Slow. This is the rotational core that has been on your list for months.' },
+            { id: 'bs2-rot', rest: 60, pat: 'core', n: 'Pallof press', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, how: 'Band or cable at chest height, press out and resist the rotation. Slow. This is the rotational core that has been on your list for months.' },
             { id: 'bs2-step', rest: 90, pat: 'legs', n: 'Weighted step-up', type: 'weight', sets: 3, lo: 8, hi: 10, side: true, how: 'Knee-height box, no push off the back foot, controlled down.' },
-            { id: 'bs2-ext', rest: 90, pat: 'hinge', n: 'Back extension', type: 'reps', sets: 3, lo: 12, hi: 15, how: 'The posterior chain work you asked for and the plan keeps losing. Slow up, slower down, no hyperextension at the top.' },
+            { id: 'bs2-ext', rest: 90, pat: 'hinge', n: 'Back extension', type: 'weight', sets: 3, lo: 10, hi: 15, rir: 2, startKg: 0, bwOk: true, how: 'The posterior chain work you asked for and the plan keeps losing. Slow up, slower down, no hyperextension at the top.' },
         ],
     },
     BS3: {
@@ -1278,7 +1331,7 @@ const TEMPLATES = {
         note: 'Short, powerful, well rested. Four to eight moves, nothing desperate on the fingers.',
         ex: [
             { id: 'bs3-warm', n: 'Warm-up', type: 'check', how: 'Twenty minutes building from jugs. Do not start the hard stuff until a moderate problem feels easy.' },
-            { id: 'bs3-focus', pat: 'skill', n: 'Movement focus', type: 'time', target: 8, how: 'Still first, still fresh. Strength blocks are where movement quality quietly rots.' },
+            { id: 'bs3-focus', focusSlot: 'movement', pat: 'skill', n: 'Movement focus', type: 'time', target: 8, how: 'Still first, still fresh. Strength blocks are where movement quality quietly rots. The dose is below.' },
             { id: 'bs3-blocs', pat: ['grip', 'pull'], n: 'Short, hard problems', type: 'time', target: 35, how: 'Problems of four to eight moves, two to three grades below your limit but genuinely powerful. Three minutes rest between attempts — the rest is the session.\nHold types your fingers are cleared for. A powerful move on a jug trains more than a tentative one on a crimp.' },
             { id: 'bs3-core', rest: 60, pat: 'core', n: 'Tension finisher', type: 'hold', sets: 3, lo: 15, hi: 20, side: true, how: 'Toe hook hold with an opposite-arm reach, or a hard front lever position. Five minutes, no more.' },
         ],
@@ -1306,15 +1359,15 @@ const TEMPLATES = {
         ],
     },
     PW1: {
-        id: 'PW1', noStraps: true, main: 'pull', name: 'Power', focus: 'Fast, not heavy', color: 'var(--gold)', mins: 55,
+        id: 'PW1', noStraps: true, main: 'pull', name: 'Power', focus: 'Fast, not heavy', color: 'var(--gold)', mins: 60,
         express: ['pw-warm', 'pw-dyno'], expressMins: 32,
         note: 'Everything here is done fast and fresh. The moment it slows down, the session is over, whatever the clock says.',
         ex: [
             { id: 'pw-warm', n: 'Warm-up', type: 'check', how: 'Thorough, then a few easy deadpoints to wake the system up before anything maximal.' },
-            { id: 'pw-dyno', rest: 180, pat: ['pull', 'skill'], n: 'Dynos and deadpoints', type: 'reps', sets: 8, lo: 1, hi: 2, how: 'Big moves on big holds. Full commitment every go. Three minutes between — power is trained by being fresh, not by being tired.' },
-            { id: 'pw-explosive', rest: 150, pat: 'pull', n: 'Explosive pull', type: 'reps', sets: 5, lo: 3, hi: 5, how: 'Light load or bodyweight, moved as fast as you can. Speed is the quality being trained; stop when it drops.' },
-            { id: 'pw-jump', rest: 120, pat: 'legs', n: 'Box jump', type: 'reps', sets: 4, lo: 3, hi: 5, how: 'Step down between reps, never jump down. Height is the point, volume is not.' },
-            { id: 'pw-coord', pat: 'skill', n: 'Coordination problems', type: 'time', target: 15, how: 'Comp-style coordination and run-and-jump moves. Badly suited to your strengths, which is exactly why it is here.' },
+            { id: 'pw-dyno', rest: 180, pat: ['pull', 'skill'], n: 'Dynos and deadpoints', type: 'reps', sets: 6, lo: 1, hi: 2, how: 'Big moves on big holds. Full commitment every go. Three minutes between — power is trained by being fresh, not by being tired.' },
+            { id: 'pw-explosive', rest: 150, pat: 'pull', n: 'Explosive pull', type: 'reps', sets: 4, lo: 3, hi: 5, how: 'Light load or bodyweight, moved as fast as you can. Speed is the quality being trained; stop when it drops.' },
+            { id: 'pw-jump', rest: 120, pat: 'legs', n: 'Box jump', type: 'reps', sets: 3, lo: 3, hi: 5, how: 'Step down between reps, never jump down. Height is the point, volume is not.' },
+            { id: 'pw-coord', pat: 'skill', n: 'Coordination problems', type: 'time', target: 12, how: 'Comp-style coordination and run-and-jump moves. Badly suited to your strengths, which is exactly why it is here.' },
         ],
     },
     PE1: {
@@ -1359,6 +1412,29 @@ const TEMPLATES = {
         ],
     },
     MIN: MINIMUM_SESSION,
+    SA: {
+        id: 'SA', pairs: [['sa-pulldown', 'sa-pallof'], ['sa-serratus', 'sa-slrdl']], main: 'shoulder', name: 'Straight arms and stabilizers', focus: 'Strong in a relaxed hang', color: 'var(--sage)', mins: 45,
+        express: ['sa-warm', 'sa-hang', 'sa-pulldown', 'sa-serratus', 'sa-pallof'], expressMins: 26,
+        note: 'Looking relaxed on steep ground is not a personality trait. It is shoulder strength with the elbow straight, and it is trainable. Everything here is light and precise rather than heavy.',
+        ex: [
+            { id: 'sa-warm', n: 'Warm-up', type: 'check', how: '5 min easy cardio, then your physio’s shoulder set at the loads you are on. That comes first and this session works around it, not over it.' },
+            { id: 'sa-hang', rest: 90, pat: 'shoulder', n: 'Active hang', type: 'hold', sets: 4, lo: 20, hi: 30,
+              how: 'Jug or straps, never an edge: this is a shoulder exercise and your fingers are not invited.\nHang relaxed, then without bending the elbow at all, pull your shoulder blades down and back until your ears are clear of your shoulders. Hold. That position is the one you want to feel strong in.',
+              tip: 'Progression, in order: a passive hang you can relax into → an active hang for 30 seconds → slow scap pull-ups → the same on one arm with the other hand lightly assisting. Move on only when the current step is comfortable and your shoulder is quiet the next day.' },
+            { id: 'sa-pulldown', rest: 60, pat: 'pull', n: 'Straight-arm pulldown', type: 'reps', sets: 3, lo: 12, hi: 15,
+              how: 'Band or cable, overhead to hips, elbow locked straight the whole way. Slow back up.\nThis is your lat doing its job with the arm extended, which is exactly the position you cannot currently generate from.' },
+            { id: 'sa-pallof', rest: 60, pat: 'core', n: 'Pallof press', type: 'reps', sets: 3, lo: 10, hi: 12, side: true,
+              how: 'Band at chest height to one side, press straight out and refuse to rotate. The work is in not moving.' },
+            { id: 'sa-serratus', rest: 60, pat: 'push', n: 'Serratus reach', type: 'reps', sets: 3, lo: 12, hi: 15,
+              how: 'Overhead band, or a wall slide with the forearms: at the top, push further, letting the shoulder blade travel round the ribs.\nThe serratus is what stops a shoulder collapsing into the socket in a hang. It is the single most neglected muscle in a climber’s shoulder.' },
+            { id: 'sa-slrdl', rest: 60, pat: 'legs', n: 'Single-leg RDL', type: 'reps', sets: 3, lo: 8, hi: 10, side: true,
+              how: 'Light or no weight. Hinge on one leg, hips square, and go slowly enough that the wobble is the exercise rather than a nuisance.' },
+            { id: 'sa-bottomsup', rest: 60, pat: 'shoulder', n: 'Bottoms-up carry', type: 'time', target: 4,
+              how: 'A kettlebell held upside down by the handle, walked for 30 seconds a side. Light: if it is not wobbling, it is too heavy.\nNothing else asks the whole shoulder girdle to stabilise quite like trying not to drop something above your fist.' },
+            { id: 'sa-cuff', rest: 60, pat: 'shoulder', n: 'External rotation at 90/90', type: 'reps', sets: 3, lo: 12, hi: 15, side: true,
+              how: 'Elbow at shoulder height, band resistance, rotate the forearm up and back to end range and control the way down. Stop short of anything that pinches.' },
+        ],
+    },
     L1: {
         id: 'L1', noStraps: true, main: 'grip', name: 'Limit bouldering', focus: 'Hard attempts on the holds your finger takes', color: 'var(--rust)', mins: 75,
         express: ['l1-warm', 'l1-limit'], expressMins: 45,
@@ -1398,8 +1474,8 @@ const TEMPLATES = {
             { id: 'p1-warm', n: 'Warm-up', type: 'check', how: '15 min of easy climbing, plus 10 scap settings and 15 band external rotations per arm.' },
             { id: 'p1-4x4', pat: ['grip', 'pull'], n: '4 × 4 circuit', type: 'check', how: 'Four problems a few grades below your limit, back to back with no rest, then 4 minutes off. Four rounds. No boards until you’ve had 4+ weeks of pain-free full climbing.' },
             { id: 'p1-traverse', pat: ['grip', 'pull'], n: 'Linked traverse', type: 'check', how: '3 × 3–4 minutes of continuous climbing. Keep moving, no resting on jugs.' },
-            { id: 'p1-deadbug', rest: 60, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 8, hi: 12, side: true, harder: 'add a 2 second pause at full reach', how: 'On your back, reach one arm and the opposite leg long while rotating toward the working side.' },
-            { id: 'p1-backext', rest: 120, pat: 'hinge', n: 'Back extension', type: 'weight', sets: 3, lo: 10, hi: 15, rir: 2, startKg: 0, bwOk: true, how: 'Face down, squeeze your glutes and lift your chest to neutral, not into an arch. Bodyweight first; once 3 × 15 is easy, hold a 5 kg plate at your chest.' },
+            { id: 'p1-deadbug', rest: 60, pat: 'core', n: 'Rotational dead bug', type: 'reps', sets: 3, lo: 10, hi: 12, side: true, harder: 'add a 2 second pause at full reach', how: 'On your back, reach one arm and the opposite leg long while rotating toward the working side.' },
+            { id: 'p1-backext', rest: 90, pat: 'hinge', n: 'Back extension', type: 'weight', sets: 3, lo: 10, hi: 15, rir: 2, startKg: 0, bwOk: true, how: 'Face down, squeeze your glutes and lift your chest to neutral, not into an arch. Bodyweight first; once 3 × 15 is easy, hold a 5 kg plate at your chest.' },
             { id: 'p1-wheel', rest: 60, pat: 'core', n: 'Ab wheel rollout', type: 'reps', sets: 3, lo: 8, hi: 12, harder: 'roll further, then try from standing', how: 'From your knees, roll out as far as you can without your lower back sagging, then pull back with your abs.' },
             { id: 'p1-sideplank', rest: 60, pat: 'core', n: 'Side plank', type: 'hold', sets: 3, lo: 20, hi: 40, side: true, how: 'On your forearm with feet stacked. Keep your hips high in a straight line.' },
             { id: 'p1-wristext', rest: 60, n: 'Band wrist extension', type: 'reps', sets: 2, lo: 15, hi: 20, how: 'Forearm on your thigh, palm down, band under your foot. Lift the back of your hand slowly.' },
@@ -1424,7 +1500,7 @@ const TEMPLATES = {
             { id: 'p3-feet', pat: 'skill', n: 'Silent feet drill', type: 'check', how: '15 minutes on easy terrain. Place every foot without a sound. If you hear it land, redo the move.' },
             { id: 'p3-tension', pat: ['grip', 'core'], n: 'Steep body tension problems', type: 'check', how: '3–4 problems on steep terrain. Think hips and core, not pulling.' },
             { id: 'p3-moderate', pat: ['grip', 'pull'], n: 'Moderate problems', type: 'check', how: '5–6 new problems a few grades below your max. Read each one first, then climb it.' },
-            { id: 'p3-toehook', rest: 60, pat: 'core', n: 'Toe hook hold', type: 'hold', sets: 5, lo: 10, hi: 20, side: true, how: 'Hook a jug or volume at hip height and hold. At stage 2, add a slow reach with the opposite arm while holding.' },
+            { id: 'p3-toehook', rest: 60, pat: 'core', n: 'Toe hook hold', type: 'hold', sets: 4, lo: 15, hi: 20, side: true, how: 'Hook a jug or volume at hip height and hold. At stage 2, add a slow reach with the opposite arm while holding.' },
             { id: 'p3-dorsi', rest: 60, pat: 'legs', n: 'Banded dorsiflexion', type: 'reps', sets: 3, lo: 15, hi: 20, side: true, harder: 'stand further from the anchor, or use a heavier band', how: 'Sit with your leg straight, a band looped round your forefoot and anchored in front of you. Pull your toes and the top of your foot up toward your shin against the band, hold a second at the top, then lower slowly. This is the muscle that actually does the hooking, and it is the one thing the plan was missing for toe hooks.' },
             { id: 'p3-hanghc', rest: 120, pat: ['pull', 'core'], n: 'Dead hang with hamstring curl', type: 'reps', sets: 3, lo: 8, hi: 10, side: true, how: 'Hang from a bar and slowly curl one knee toward your glute, then switch. Core stays tight.' },
             { id: 'p3-rdl', rest: 120, pat: 'hinge', n: 'Single-leg Romanian deadlift', type: 'weight', sets: 3, lo: 8, hi: 10, rir: 2, startKg: 12, side: true, how: 'Weight in the opposite hand. Hinge back with a flat back, 3 seconds down.' },
@@ -1546,6 +1622,9 @@ const TEST_ITEMS = [
     { id: 'lever', part: 'floor', name: 'Front lever hold', unit: 's', better: 'high', kind: 'num',
       what: 'The hardest position you can hold, and for how long.',
       how: 'Tuck, then advanced tuck, then one leg out. Find the hardest you can hold with a flat back for five seconds, then time your best hold there. Note which position in the notes — the seconds mean nothing without it.' },
+    { id: 'hang', part: 'floor', name: 'Active hang', unit: 's', better: 'high', kind: 'num',
+      what: 'How long you can hold shoulders-down with the elbows straight.',
+      how: 'Jug or straps, never an edge \u2014 this measures your shoulder, not your fingers. Hang, then pull the shoulder blades down and back without bending the elbows, and hold that. Time stops when your ears disappear into your shoulders, not when you let go.' },
     { id: 'rotcore', part: 'floor', name: 'Rotational core', unit: 'reps', better: 'high', kind: 'num',
       what: 'Side plank reach-throughs, worse side.',
       how: 'From a side plank, thread the top arm under the body and back out, hips staying up. Count clean reps per side until the hips drop. Log the worse side.' },
@@ -1582,7 +1661,8 @@ const TEST_FIXES = {
     pop: { label: 'Explosiveness', phase: 'power', sessions: ['PW1'], note: 'Deliberate power work belongs after a strength block. Until then, deadpoints on big holds in your volume sessions keep it ticking over.' },
     pullups: { label: 'Basic pulling strength', phase: 'strength', sessions: ['BS1'], note: 'The basic strength block. Reps in the 5–8 range with real load, not endless bodyweight sets.' },
     lever: { label: 'Front-line trunk tension', phase: 'strength', sessions: ['BS2'], note: 'Lever progressions. It is the same quality as keeping your feet on, trained off the wall where you can measure it.' },
-    rotcore: { label: 'Rotational core', phase: 'strength', sessions: ['BS2'], note: 'You have had this on the list for months. It shows up as feet skating on steep ground when you reach across your body.' },
+    hang: { label: 'Straight-arm shoulder strength', phase: 'capacity', sessions: ['SA'], note: 'Active hangs, straight-arm pulldowns and serratus work. This is the quality behind looking relaxed on steep ground, and it is trainable rather than innate.' },
+    rotcore: { label: 'Rotational core', phase: 'strength', sessions: ['BS2', 'SA'], note: 'You have had this on the list for months. It shows up as feet skating on steep ground when you reach across your body.' },
     highstep: { label: 'Active hip range', phase: 'capacity', sessions: ['CX'], note: 'High steps and drop knees both come out of this. Mobility responds fast and costs almost nothing.' },
     hip90: { label: 'Hip rotation', phase: 'capacity', sessions: ['CX'], note: 'A drop knee you cannot get into is a technique problem with a mobility cause. Worth five minutes in every warm-up.' },
     shoulder: { label: 'Shoulder', phase: null, sessions: [], note: 'This one is your physio’s call, not the plan’s. If it is falling rather than rising, tell them before the next block.' },
@@ -1895,7 +1975,14 @@ function sessionEx(tpl, express) {
     if (!express || !tpl.express)
         return tpl.ex;
     const keep = tpl.ex.filter((e) => tpl.express.indexOf(e.id) >= 0);
-    return keep.length ? keep : tpl.ex;
+    if (!keep.length)
+        return tpl.ex;
+    // Dropping exercises is not enough: a 35-minute climbing block in a 35-minute session
+    // is a lie. The timed blocks shrink with the session so the stated length is honest.
+    const r = tpl.expressMins && tpl.mins ? Math.max(0.5, Math.min(1, tpl.expressMins / tpl.mins)) : 1;
+    if (r >= 0.999)
+        return keep;
+    return keep.map((e) => (e.type === 'time' && e.target > 5 ? { ...e, target: Math.max(5, Math.round(e.target * r)) } : e));
 }
 function sessionMins(tpl, express) { return express && tpl.express ? tpl.expressMins || tpl.mins : tpl.mins; }
 function dailyList(items, short, ink) {
@@ -2965,7 +3052,23 @@ function SetRow({ ex, st, j, unit, ph, onPatch }) {
         React.createElement("button", { className: "tick", onClick: tick, "aria-label": (st.done ? 'Undo set ' : 'Complete set ') + (j + 1), "aria-pressed": !!st.done },
             React.createElement(IconCheck, { size: 20, sw: 2.6 }))));
 }
-function ExerciseCard({ ex, entry, last, unit, open, onOpen, onToggleDone, onPatchSet, onAddSet, onSetUnit, onGuided, guiding, partner }) {
+function DrillDetail({ item, dose, kind }) {
+    if (!item) return null;
+    return (React.createElement("div", { className: "card", style: { '--accent': kind === 'steep' ? 'var(--sky)' : 'var(--plum)', paddingLeft: 16, margin: '0 0 10px' } },
+        React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
+            React.createElement("strong", null, item.name),
+            React.createElement("span", { className: "small" }, kind === 'steep' ? 'Steep focus' : 'Movement focus')),
+        React.createElement("p", { className: "small", style: { margin: '4px 0 0', color: 'var(--text)' } }, "“", item.cue, "”"),
+        React.createElement("p", { className: "small num", style: { margin: '8px 0 0', color: 'var(--text)' } }, dose.line),
+        dose.on ? React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Each round: "), dose.on) : null,
+        dose.reset ? React.createElement("p", { className: "small", style: { margin: '4px 0 0' } }, dose.reset) : null,
+        React.createElement("p", { className: "small", style: { margin: '8px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Going wrong: "), item.fail),
+        React.createElement("p", { className: "small", style: { margin: '4px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Going right: "), item.good)));
+}
+function ExerciseCard({ ex, entry, last, unit, open, onOpen, onToggleDone, onPatchSet, onAddSet, onSetUnit, onGuided, guiding, partner, drill }) {
     const sug = suggestion(ex, last, unit);
     const ph = carryForward(ex, entry, placeholders(ex, last, sug, unit, (entry.sets || []).length), unit);
     const setsDone = (entry.sets || []).filter((s) => s.done).length;
@@ -2979,6 +3082,7 @@ function ExerciseCard({ ex, entry, last, unit, open, onOpen, onToggleDone, onPat
                     (entry.sets || []).length > 1 && setsDone ? '  (' + setsDone + ' of ' + entry.sets.length + ')' : ''))),
         open ? (React.createElement("div", { className: "ex-body" },
             React.createElement("p", { className: "how" }, ex.how),
+            drill ? React.createElement(DrillDetail, { item: drill.item, dose: drill.dose, kind: drill.kind }) : null,
             ex.tip ? React.createElement("p", { className: "tip" }, ex.tip) : null,
             partner ? (React.createElement("p", { className: "small", style: { margin: '0 0 8px', color: 'var(--text)' } },
                 "Superset with ",
@@ -3260,7 +3364,8 @@ function ActiveSession({ session, ctx, onFinish, onDiscard }) {
     const { sessions, setSessions, settings, updateSettings, customEx, setCustomEx } = ctx;
     const tpl = TEMPLATES[session.templateId] || { ex: [], color: 'var(--teal)', name: session.label };
     // An item from an older version of the plan still shows, as a simple tick, so nothing in a running session vanishes.
-    const findEx = (entry) => entry.ex || tpl.ex.find((x) => x.id === entry.id) || EX_BY_NAME[entry.name] ||
+    const exList = sessionEx(tpl, session.express);
+    const findEx = (entry) => entry.ex || exList.find((x) => x.id === entry.id) || tpl.ex.find((x) => x.id === entry.id) || EX_BY_NAME[entry.name] ||
         { id: entry.id, n: entry.name, type: 'check', how: 'No longer part of the plan. Tick it if you did it.' };
     const [openIdx, setOpenIdx] = useState(() => session.exercises.findIndex((e) => !e.done));
     const [rest, setRest] = useState(null);
@@ -3272,6 +3377,12 @@ function ActiveSession({ session, ctx, onFinish, onDiscard }) {
     const patchEntry = (i, fn) => setSessions((prev) => prev.map((s) => (s.id !== session.id ? s : { ...s, exercises: s.exercises.map((e, k) => (k === i ? fn(e) : e)) })));
     // Your choice for an exercise wins, then the unit it was prescribed in, then your default.
     const unitFor = (ex) => (settings.exUnits && settings.exUnits[ex.n]) || ex.unit || settings.defaultUnit || 'kg';
+    // The week's focus travels with the exercise it belongs to, so it is readable mid-session.
+    const drillFor = (ex) => {
+        if (!ex || !ex.focusSlot) return null;
+        const item = ex.focusSlot === 'steep' ? steepSkill(settings, session.date) : movementFocus(settings, session.date);
+        return { kind: ex.focusSlot, item: item, dose: drillDose(item, ex.target) };
+    };
     const doneN = session.exercises.filter((e) => e.done).length;
     // The timer logs each set as it finishes, using the same values a tap would have used.
     const tickSet = (i, j) => {
@@ -3324,7 +3435,7 @@ function ActiveSession({ session, ctx, onFinish, onDiscard }) {
                         " and ",
                         mate.ex.n,
                         ", alternated"))) : null;
-                const card = (React.createElement(ExerciseCard, { key: entry.id + '-' + i, ex: ex, entry: entry, partner: mate ? mate.ex : null, last: lastEntryFor(sessions, ex.n, session.id), unit: unitFor(ex), open: openIdx === i, onOpen: () => setOpenIdx(openIdx === i ? -1 : i), onToggleDone: () => { const becomingDone = !entry.done; patchEntry(i, (e) => ({ ...e, done: !e.done })); if (becomingDone && openIdx === i)
+                const card = (React.createElement(ExerciseCard, { key: entry.id + '-' + i, ex: ex, entry: entry, partner: mate ? mate.ex : null, drill: drillFor(ex), last: lastEntryFor(sessions, ex.n, session.id), unit: unitFor(ex), open: openIdx === i, onOpen: () => setOpenIdx(openIdx === i ? -1 : i), onToggleDone: () => { const becomingDone = !entry.done; patchEntry(i, (e) => ({ ...e, done: !e.done })); if (becomingDone && openIdx === i)
                         setOpenIdx(nextUndone(i)); }, onPatchSet: (j, p) => {
                         const completes = p.done === true && entry.sets.every((st, k) => k === j || st.done);
                         patchEntry(i, (e) => {
@@ -3672,17 +3783,25 @@ function CapacityCard({ ctx, cap, focus }) {
         React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the rules' : 'What the block is for'),
         open ? React.createElement("ul", { className: "rule-list", style: { marginTop: 8 } }, CAPACITY_RULES.map((r) => React.createElement("li", { key: r }, r))) : null));
 }
-function SteepCard({ ctx, skill }) {
+function SteepCard({ ctx, skill, templateId }) {
+    const slot = focusSlotMinutes(templateId, 'steep', ctx.settings.express);
+    const dose = drillDose(skill, slot || 10);
     const [open, setOpen] = useState(false);
     return (React.createElement("section", { className: "card", style: { '--accent': 'var(--sky)', paddingLeft: 20 } },
         React.createElement("span", { className: "tape", "aria-hidden": "true" }),
         React.createElement("div", { className: "row between", style: { alignItems: 'baseline' } },
             React.createElement("h2", { className: "h2", style: { margin: 0 } }, "On steep ground"),
-            React.createElement("span", { className: "small" }, skill.kind === 'tension' ? 'Tension' : 'Technique', " · ", skill.i + 1, " of ", STEEP_SKILLS.length)),
+            React.createElement("span", { className: "small" }, STEEP_KIND_LABEL[skill.kind] || 'Technique', " · ", skill.i + 1, " of ", STEEP_SKILLS.length)),
         React.createElement("p", { className: "sub", style: { margin: '2px 0 0', color: 'var(--text)' } }, skill.name),
         React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
             React.createElement("span", { style: { color: 'var(--text)' } }, "“", skill.cue, "”")),
-        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, skill.drill),
+        React.createElement("p", { className: "small num", style: { margin: '8px 0 0', color: 'var(--text)' } }, dose.line),
+        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Each round: "), dose.on),
+        React.createElement("p", { className: "small", style: { margin: '4px 0 0' } }, dose.reset),
+        React.createElement("p", { className: "note", style: { margin: '10px 0 0' } },
+            slot ? 'That is the dose for today’s session, where this slot is ' + slot + ' minutes.'
+                 : 'Today’s session has no steep slot, so this is the usual ten-minute dose.'),
         React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the detail' : 'Why, and how to tell'),
         open ? (React.createElement("div", { style: { marginTop: 8 } },
             React.createElement("p", { className: "small", style: { margin: 0 } }, skill.why),
@@ -3692,7 +3811,9 @@ function SteepCard({ ctx, skill }) {
                 React.createElement("span", { style: { color: 'var(--text)' } }, "Going right: "), skill.good),
             React.createElement("p", { className: "small", style: { margin: '10px 0 0' } }, "Two of the block’s five sessions are on steep ground: one for the technique, one for the volume. Both open with this, before the climbing."))) : null));
 }
-function MovementCard({ ctx, focus }) {
+function MovementCard({ ctx, focus, templateId }) {
+    const slot = focusSlotMinutes(templateId, 'movement', ctx.settings.express);
+    const dose = drillDose(focus, slot || 10);
     const [open, setOpen] = useState(false);
     return (React.createElement("section", { className: "card", style: { '--accent': 'var(--plum)', paddingLeft: 20 } },
         React.createElement("span", { className: "tape", "aria-hidden": "true" }),
@@ -3702,8 +3823,13 @@ function MovementCard({ ctx, focus }) {
         React.createElement("p", { className: "sub", style: { margin: '2px 0 0', color: 'var(--text)' } }, focus.name),
         React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
             React.createElement("span", { style: { color: 'var(--text)' } }, "“", focus.cue, "” ")),
-        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } }, focus.drill),
-        React.createElement("p", { className: "note", style: { margin: '10px 0 0' } }, "Do this before the climbing, not after. Skill set down on tired arms doesn’t stick."),
+        React.createElement("p", { className: "small num", style: { margin: '8px 0 0', color: 'var(--text)' } }, dose.line),
+        React.createElement("p", { className: "small", style: { margin: '6px 0 0' } },
+            React.createElement("span", { style: { color: 'var(--text)' } }, "Each round: "), dose.on),
+        React.createElement("p", { className: "small", style: { margin: '4px 0 0' } }, dose.reset),
+        React.createElement("p", { className: "note", style: { margin: '10px 0 0' } },
+            slot ? 'That is the dose for today’s session, where this slot is ' + slot + ' minutes. Do it before the climbing, not after.'
+                 : 'Today’s session has no focus slot, so this is the usual ten-minute dose. Do it before the climbing, not after.'),
         React.createElement("button", { className: "link", style: { marginTop: 8 }, onClick: () => setOpen(!open) }, open ? 'Hide the detail' : 'Why, and how to tell'),
         open ? (React.createElement("div", { style: { marginTop: 8 } },
             React.createElement("p", { className: "small", style: { margin: 0 } }, focus.why),
@@ -3971,8 +4097,8 @@ function TodayView({ ctx }) {
         modeReview ? React.createElement(ModeReviewCard, { ctx: ctx, age: modeReview }) : null,
         settings.mode === 'capacity' ? React.createElement(CapacityCard, { ctx: ctx, cap: capacityWeek(settings, today, sessions, plans), focus: movementFocus(settings, today) }) : null,
         settings.mode !== 'capacity' && blockProgress(settings, today) ? React.createElement(PhaseCard, { ctx: ctx, bp: blockProgress(settings, today) }) : null,
-        phaseIndex(settings.mode) >= 0 && !active ? React.createElement(MovementCard, { ctx: ctx, focus: movementFocus(settings, today) }) : null,
-        phaseIndex(settings.mode) >= 0 && !active ? React.createElement(SteepCard, { ctx: ctx, skill: steepSkill(settings, today) }) : null,
+        phaseIndex(settings.mode) >= 0 ? React.createElement(MovementCard, { ctx: ctx, focus: movementFocus(settings, today), templateId: templateId }) : null,
+        phaseIndex(settings.mode) >= 0 ? React.createElement(SteepCard, { ctx: ctx, skill: steepSkill(settings, today), templateId: templateId }) : null,
         (settings.mode === 'build' || phaseIndex(settings.mode) >= 0) && !active ? React.createElement(CrimpCard, { ctx: ctx, crimp: crimpStage(settings, today) }) : null,
         showAssessment ? React.createElement(AssessmentCard, { ctx: ctx }) : null,
         isSetting && !active ? React.createElement(SettingDayCard, { ctx: ctx }) : (React.createElement("div", null,
@@ -4110,13 +4236,21 @@ function LogSheet({ today, mode, onSave, onClose }) {
     const [pain, setPain] = useState(null);
     const [mins, setMins] = useState('60');
     const [notes, setNotes] = useState('');
-    const ids = MODES[mode].templates.concat(OPTIONAL_SESSIONS, REHAB_IDS);
+    const [short, setShort] = useState(false);
+    const groups = choosableGroups(mode);
+    const ids = groups.flatMap((g) => g.ids).concat(REHAB_IDS.filter((r) => groups.every((g) => g.ids.indexOf(r) < 0)));
+    const lenFor = (id, isShort) => (isShort && TEMPLATES[id].expressMins) || TEMPLATES[id].mins;
     const rehab = REHAB_IDS.indexOf(tid) >= 0;
     return (React.createElement(Sheet, { title: "Log a missed session", onClose: onClose },
         React.createElement("div", { className: "label" }, "Day"),
         React.createElement("select", { className: "field text", "aria-label": "Day", value: date, onChange: (e) => setDate(e.target.value) }, Array.from({ length: 14 }, (_, i) => addDays(today, -i)).map((d) => React.createElement("option", { key: d, value: d }, d === today ? 'Today' : fmtDate(d, { weekday: 'long', month: 'short', day: 'numeric' })))),
         React.createElement("div", { className: "label" }, "Session"),
-        React.createElement(ChipRow, { options: ids.map((id) => ({ value: id, label: TEMPLATES[id].name })), value: tid, onChange: (v) => { const n = v || tid; setTid(n); setMins(String(TEMPLATES[n].mins)); } }),
+        React.createElement(ChipRow, { options: ids.map((id) => ({ value: id, label: TEMPLATES[id].name })), value: tid, onChange: (v) => { const n = v || tid; setTid(n); setMins(String(lenFor(n, short))); } }),
+        TEMPLATES[tid].expressMins ? React.createElement("div", null,
+            React.createElement("div", { className: "label" }, "Which version did you do?"),
+            React.createElement("div", { className: "seg" },
+                React.createElement("button", { className: !short ? 'on' : '', "aria-pressed": !short, onClick: () => { setShort(false); setMins(String(lenFor(tid, false))); } }, "Full ", TEMPLATES[tid].mins, "m"),
+                React.createElement("button", { className: short ? 'on' : '', "aria-pressed": short, onClick: () => { setShort(true); setMins(String(lenFor(tid, true))); } }, "Short ", TEMPLATES[tid].expressMins, "m"))) : null,
         rehab ? (React.createElement("div", null,
             React.createElement("div", { className: "label" },
                 TEMPLATES[tid].painLabel,
@@ -4128,7 +4262,7 @@ function LogSheet({ today, mode, onSave, onClose }) {
         React.createElement("input", { className: "field", inputMode: "numeric", "aria-label": "Minutes", value: mins, onChange: (e) => setMins(e.target.value.replace(/[^0-9]/g, '')) }),
         React.createElement("div", { className: "label" }, "Notes (optional)"),
         React.createElement("textarea", { className: "field", "aria-label": "Session notes", placeholder: rehab ? 'How it felt, anything to tell your physio' : 'Style, how the finger felt', value: notes, onChange: (e) => setNotes(e.target.value) }),
-        React.createElement("button", { className: "btn primary block", style: { marginTop: 16 }, disabled: !rehab && !rpe, onClick: () => onSave({ date, tid, rpe: rehab ? null : rpe, pain: rehab ? pain : null, mins: Number(mins) || null, notes: notes.trim() }) }, "Save session")));
+        React.createElement("button", { className: "btn primary block", style: { marginTop: 16 }, disabled: !rehab && !rpe, onClick: () => onSave({ date, tid, rpe: rehab ? null : rpe, pain: rehab ? pain : null, mins: Number(mins) || null, notes: notes.trim(), short: short && !!TEMPLATES[tid].expressMins }) }, "Save session")));
 }
 function sessionStats(s) {
     if (s.kind === 'setting')
@@ -4148,9 +4282,9 @@ function LogView({ ctx }) {
     const acwr = computeACWR(sessions, today);
     const weeks = Array.from({ length: 8 }, (_, i) => { const ws = addDays(weekStart(today), -7 * (7 - i)); return { ws, n: countBetween(sessions, ws, addDays(ws, 6)) }; });
     const patch = (id, p) => setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, ...p } : s)));
-    const addPast = ({ date, tid, rpe, pain, mins, notes }) => {
+    const addPast = ({ date, tid, rpe, pain, mins, notes, short }) => {
         const t = TEMPLATES[tid];
-        setSessions((prev) => [...prev, { id: uid('s'), date, kind: 'train', templateId: tid, label: t.name, focus: t.focus, mode: settings.mode, manual: true, createdAt: nowIso(), startedAt: null, finishedAt: nowIso(), rpe, durationMin: mins, notes: notes || '', ...(REHAB_IDS.indexOf(tid) >= 0 ? { pain: pain == null ? null : pain } : {}), exercises: [] }]);
+        setSessions((prev) => [...prev, { id: uid('s'), date, kind: 'train', templateId: tid, label: t.name + (short ? ' (short)' : ''), focus: t.focus, mode: settings.mode, manual: true, express: !!short, createdAt: nowIso(), startedAt: null, finishedAt: nowIso(), rpe, durationMin: mins, notes: notes || '', ...(REHAB_IDS.indexOf(tid) >= 0 ? { pain: pain == null ? null : pain } : {}), exercises: [] }]);
         setAdding(false);
         showToast('Session added');
     };
